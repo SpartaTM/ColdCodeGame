@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b1f3a">
+<title>Гномы и ёлка</title>
+<style>
+:root{--night:#0b1f3a;--night2:#16345f;--snow:#f4f8ff;--red:#e63946;--green:#2a9d5c;--gold:#ffc83d;--blue:#3a86ff}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none}
+body{font-family:"Trebuchet MS","Segoe UI",system-ui,sans-serif;color:var(--snow);background:radial-gradient(120% 80% at 50% 0%,var(--night2),var(--night));}
+#snow{position:fixed;inset:0;pointer-events:none;z-index:0}
+.screen{position:fixed;inset:0;display:none;flex-direction:column;gap:12px;padding:max(14px,env(safe-area-inset-top)) 14px max(14px,env(safe-area-inset-bottom));z-index:1}
+.screen.active{display:flex}
+h1{margin:0;font-size:clamp(28px,8vw,40px);text-align:center;line-height:1.1}
+.sub{text-align:center;opacity:.8;margin:0;font-size:16px}
+button{font:inherit;color:#fff;border:0;border-radius:22px;font-weight:800;cursor:pointer;box-shadow:0 6px 0 rgba(0,0,0,.28);transition:transform .06s,box-shadow .06s,opacity .15s}
+button:active,button.down{transform:translateY(5px);box-shadow:0 1px 0 rgba(0,0,0,.28)}
+.big{flex:1;font-size:clamp(24px,7.5vw,38px);min-height:0}
+
+/* login */
+#login{justify-content:center;align-items:center}
+#login .card{width:100%;max-width:420px;display:flex;flex-direction:column;gap:18px}
+#login .hat{width:110px;height:110px;margin:0 auto;filter:drop-shadow(0 8px 10px rgba(0,0,0,.35))}
+input[type=text]{width:100%;font:inherit;font-size:22px;padding:16px 18px;border-radius:18px;border:3px solid rgba(255,255,255,.25);background:rgba(255,255,255,.1);color:#fff;-webkit-user-select:text;user-select:text;outline:none}
+input[type=text]:focus{border-color:var(--gold)}
+input::placeholder{color:rgba(255,255,255,.5)}
+.colors{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;justify-items:center}
+.dot{width:62px;height:62px;border-radius:50%;border:4px solid transparent;box-shadow:0 4px 0 rgba(0,0,0,.28)}
+.dot.sel{border-color:#fff;transform:scale(1.12)}
+.go{background:var(--red);font-size:26px;padding:18px}
+.go:disabled{opacity:.45}
+.err{color:var(--gold);text-align:center;min-height:22px;margin:0}
+
+/* lobby */
+#lobby{justify-content:center;align-items:center;text-align:center;gap:14px}
+#lobby .hat{width:44vw;max-width:220px;animation:bob 2.6s ease-in-out infinite}
+@keyframes bob{50%{transform:translateY(-10px) rotate(3deg)}}
+#lobby .name{font-size:clamp(28px,9vw,44px);font-weight:800}
+.link{background:none;box-shadow:none;font-size:14px;font-weight:400;opacity:.55;text-decoration:underline;margin-top:24px}
+@media (prefers-reduced-motion:reduce){#lobby .hat{animation:none}}
+
+/* game1 */
+.answers{flex:1.3;display:grid;grid-template-columns:1fr 1fr;gap:12px;min-height:0}
+.answers button{font-size:clamp(44px,14vw,68px)}
+.answers.picked button:not(.sel){opacity:.35}
+.a0{background:var(--red)}.a1{background:var(--green)}.a2{background:var(--blue)}.a3{background:#e09a00}
+.row{flex:1;display:flex;gap:12px;min-height:0}
+.row button{flex:1;font-size:clamp(22px,6.5vw,32px)}
+.lr{background:#6a4cff}
+.ud{background:#17a2b8}
+.gyro{flex:none!important;background:rgba(255,255,255,.16);font-size:17px;font-weight:700;padding:14px}
+.gyro.on{background:var(--green)}
+.hint{text-align:center;margin:0;font-size:15px;opacity:.8}
+
+/* game2 */
+#climb{flex:1;background:var(--green);font-size:clamp(34px,11vw,56px);border-radius:32px;box-shadow:0 10px 0 rgba(0,0,0,.3)}
+#climb.toy{background:#9b5de5}
+#climb:active,#climb.down{transform:translateY(8px);box-shadow:0 2px 0 rgba(0,0,0,.3)}
+
+#offline{position:fixed;left:0;right:0;top:0;z-index:9;background:var(--gold);color:#222;text-align:center;font-weight:800;padding:8px}
+</style>
+</head>
+<body>
+<canvas id="snow"></canvas>
+<div id="offline" hidden>Нет связи с игрой, переподключаюсь…</div>
+
+<!-- Экран 0: вход -->
+<section class="screen" id="login">
+  <div class="card">
+    <svg class="hat" id="hatPreview" viewBox="0 0 100 100"></svg>
+    <h1>Войти в игру</h1>
+    <input type="text" id="name" maxlength="16" placeholder="Твоё имя" autocomplete="off" autocapitalize="words">
+    <p class="sub">Выбери цвет колпака</p>
+    <div class="colors" id="colors"></div>
+    <p class="err" id="err"></p>
+    <button class="go" id="goBtn">Войти в игру</button>
+  </div>
+</section>
+
+<!-- Экран 1: ожидание -->
+<section class="screen" id="lobby">
+  <h1>Смотри на большой экран!</h1>
+  <svg class="hat" id="hatLobby" viewBox="0 0 100 100"></svg>
+  <div class="name" id="lobbyName"></div>
+  <button class="link" id="resetBtn">Это не я</button>
+</section>
+
+<!-- Экран 2: Игра 1 -->
+<section class="screen" id="game1">
+  <div class="answers" id="answers"></div>
+  <button class="gyro" data-gyro>🎯 Включить гироскоп</button>
+  <div class="row">
+    <button class="lr" data-hold="tilt" data-v="-1">⬅️ Влево</button>
+    <button class="lr" data-hold="tilt" data-v="1">Вправо ➡️</button>
+  </div>
+</section>
+
+<!-- Экран 3: Игра 2 -->
+<section class="screen" id="game2">
+  <button id="climb">⬆️ ЛЕЗТЬ ВВЕРХ!</button>
+</section>
+
+<!-- Экран 4: Игра 3 -->
+<section class="screen" id="game3">
+  <button class="big ud" data-hold="fly" data-v="1">⬆️ Вверх</button>
+  <button class="big ud" data-hold="fly" data-v="-1">⬇️ Вниз</button>
+  <button class="gyro" data-gyro>🎯 Включить гироскоп</button>
+</section>
+
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const MODES = ['lobby','game1','game2','game3'];
+const COLORS = ['#FF3B30','#FF9500','#FFCC00','#34C759','#00C7BE','#007AFF','#AF52DE','#FF2D92'];
+
+// ---------- профиль ----------
+let me = {};
+try { me = JSON.parse(localStorage.getItem('gnome')) || {}; } catch (e) {}
+if (!me.id) me.id = 'p_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+const save = () => { try { localStorage.setItem('gnome', JSON.stringify(me)); } catch (e) {} };
+save();
+if (!me.color) me.color = COLORS[0];
+
+const state = { mode: 'lobby', toy: false };
+
+// ---------- колпак ----------
+function hat(color) {
+  return `<path d="M50 8 L82 72 H18 Z" fill="${color}"/>
+    <path d="M50 8 L82 72 H58 Z" fill="#000" opacity=".16"/>
+    <rect x="12" y="68" width="76" height="16" rx="8" fill="#fff"/>
+    <circle cx="50" cy="10" r="9" fill="#fff"/>`;
+}
+const setHat = (el, c) => el.innerHTML = hat(c);
+
+// ---------- WebSocket ----------
+let ws, wsOpen = false;
+function send(o) { if (wsOpen) ws.send(JSON.stringify(Object.assign({}, o, { playerId: me.id }))); }
+function sendJoin() { send({ type: 'join', name: me.name, color: me.color }); }
+function connect() {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/?role=player&playerId=' + encodeURIComponent(me.id));
+  ws.onopen = () => { wsOpen = true; $('#offline').hidden = true; if (me.joined) sendJoin(); };
+  ws.onclose = () => { wsOpen = false; $('#offline').hidden = false; setTimeout(connect, 1000); };
+  ws.onmessage = e => {
+    let m; try { m = JSON.parse(e.data); } catch (_) { return; }
+    if (m.type === 'setMode' && MODES.includes(m.mode)) { state.mode = m.mode; state.toy = false; enterMode(); }
+    else if (m.type === 'setPlayerMode' && m.playerId === me.id) { state.toy = m.mode === 'toy'; render(); }
+  };
+}
+
+// ---------- экраны ----------
+function render() {
+  const name = !me.joined ? 'login' : state.mode;
+  document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === name));
+  const c = $('#climb');
+  c.classList.toggle('toy', state.toy);
+  c.textContent = state.toy ? '✨ Подсветить соперника!' : '⬆️ ЛЕЗТЬ ВВЕРХ!';
+}
+function enterMode() { // сброс управления при каждой смене режима (в т.ч. повторный setMode того же режима)
+  input.btn.tilt = input.btn.fly = 0; input.gyro.tilt = input.gyro.fly = 0; input.base = null;
+  last.tilt = last.fly = 0;
+  document.querySelectorAll('.down').forEach(b => b.classList.remove('down'));
+  document.querySelectorAll('.answers button').forEach(b => b.classList.remove('sel'));
+  $('#answers').classList.remove('picked');
+  render();
+}
+
+// ---------- вход ----------
+const colorsEl = $('#colors');
+COLORS.forEach(c => {
+  const b = document.createElement('button');
+  b.className = 'dot'; b.style.background = c; b.setAttribute('aria-label', c);
+  b.onclick = () => { me.color = c; paintColors(); };
+  colorsEl.appendChild(b);
+});
+function paintColors() {
+  [...colorsEl.children].forEach((b, i) => b.classList.toggle('sel', COLORS[i] === me.color));
+  setHat($('#hatPreview'), me.color);
+}
+$('#name').value = me.name || '';
+paintColors();
+$('#goBtn').onclick = () => {
+  const n = $('#name').value.trim();
+  if (!n) { $('#err').textContent = 'Введи имя, чтобы гномы тебя узнали'; return; }
+  if (!wsOpen) { $('#err').textContent = 'Нет связи с игрой, подожди секунду'; return; }
+  me.name = n; me.joined = true; save();
+  sendJoin(); showLobbyInfo(); render();
+};
+$('#resetBtn').onclick = () => { me.joined = false; save(); render(); };
+function showLobbyInfo() { $('#lobbyName').textContent = me.name; setHat($('#hatLobby'), me.color); }
+
+// ---------- игра 1: ответы ----------
+['А','Б','В','Г'].forEach((l, i) => {
+  const b = document.createElement('button');
+  b.className = 'a' + i; b.textContent = l;
+  b.onpointerdown = e => {
+    e.preventDefault();
+    document.querySelectorAll('.answers button').forEach(x => x.classList.toggle('sel', x === b));
+    $('#answers').classList.add('picked');
+    send({ type: 'answer', answerIndex: i });
+    buzz(25);
+  };
+  $('#answers').appendChild(b);
+});
+
+// ---------- игра 2: лезть / подсвечивать ----------
+$('#climb').onpointerdown = e => {
+  e.preventDefault();
+  e.currentTarget.classList.add('down');
+  send({ type: state.toy ? 'sabotage' : 'climb' });
+  buzz(12);
+};
+['pointerup','pointercancel','pointerleave'].forEach(ev => $('#climb').addEventListener(ev, e => e.currentTarget.classList.remove('down')));
+
+// ---------- управление: кнопки + гироскоп (tilt для game1, fly для game3) ----------
+const input = { btn: { tilt: 0, fly: 0 }, gyro: { tilt: 0, fly: 0 }, base: null };
+const last = { tilt: 0, fly: 0 };
+document.querySelectorAll('[data-hold]').forEach(b => {
+  const k = b.dataset.hold, v = Number(b.dataset.v);
+  b.onpointerdown = e => { e.preventDefault(); input.btn[k] = v; b.classList.add('down'); buzz(10); };
+  const up = () => { if (input.btn[k] === v) input.btn[k] = 0; b.classList.remove('down'); };
+  ['pointerup','pointercancel','pointerleave'].forEach(ev => b.addEventListener(ev, up));
+});
+// отправка ~20 раз/сек и только при изменении
+setInterval(() => {
+  const kind = state.mode === 'game1' ? 'tilt' : state.mode === 'game3' ? 'fly' : null;
+  if (!kind || !me.joined) return;
+  const v = input.btn[kind] !== 0 ? input.btn[kind] : input.gyro[kind];
+  const r = Math.round(v * 100) / 100;
+  if (Math.abs(r - last[kind]) >= 0.02 || (r === 0 && last[kind] !== 0)) { last[kind] = r; send({ type: kind, value: r }); }
+}, 50);
+
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const dead = v => Math.abs(v) < 0.08 ? 0 : v;
+let gyroOn = false;
+function onOri(e) {
+  if (e.gamma == null) return;
+  gotOri = true;
+  input.gyro.tilt = dead(clamp(e.gamma / 30, -1, 1));            // наклон влево/вправо
+  if (input.base == null) input.base = e.beta;                    // «нейтраль» — как телефон держат в начале режима
+  input.gyro.fly = dead(clamp((input.base - e.beta) / 25, -1, 1)); // верх от себя = вверх
+}
+let gotOri = false;
+async function enableGyro() {
+  const setAll = (t, on) => document.querySelectorAll('[data-gyro]').forEach(b => { b.textContent = t; b.classList.toggle('on', !!on); });
+  try {
+    if (!window.DeviceOrientationEvent) throw 0;
+    if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+      if (await DeviceOrientationEvent.requestPermission() !== 'granted') throw 0;
+    }
+    window.addEventListener('deviceorientation', onOri);
+    gyroOn = true; setAll('Гироскоп включён ✅', true);
+    setTimeout(() => { if (!gotOri) { window.removeEventListener('deviceorientation', onOri); gyroOn = false; setAll('Гироскоп недоступен — жми кнопки', false); } }, 1500);
+  } catch (_) {
+    setAll('Гироскоп недоступен — жми кнопки', false);
+  }
+}
+document.querySelectorAll('[data-gyro]').forEach(b => b.onclick = () => { if (!gyroOn) enableGyro(); });
+
+// ---------- прочее ----------
+const buzz = ms => { try { navigator.vibrate && navigator.vibrate(ms); } catch (_) {} };
+['gesturestart','gesturechange','contextmenu'].forEach(ev => document.addEventListener(ev, e => e.preventDefault()));
+document.addEventListener('touchmove', e => { if (!(e.target instanceof HTMLInputElement)) e.preventDefault(); }, { passive: false });
+
+// снег
+(() => {
+  const cv = $('#snow'), cx = cv.getContext('2d');
+  let W, H, flakes = [];
+  const fit = () => { W = cv.width = innerWidth; H = cv.height = innerHeight; };
+  fit(); addEventListener('resize', fit);
+  for (let i = 0; i < 55; i++) flakes.push({ x: Math.random() * 1000, y: Math.random() * 1000, r: 1 + Math.random() * 3, s: .4 + Math.random() * 1.1, p: Math.random() * 6 });
+  if (matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+  (function loop() {
+    cx.clearRect(0, 0, W, H); cx.fillStyle = 'rgba(255,255,255,.75)';
+    for (const f of flakes) {
+      f.y += f.s; f.p += .02; f.x += Math.sin(f.p) * .4;
+      if (f.y > H) { f.y = -5; f.x = Math.random() * W; }
+      cx.beginPath(); cx.arc(f.x % W, f.y, f.r, 0, 6.3); cx.fill();
+    }
+    requestAnimationFrame(loop);
+  })();
+})();
+
+if (me.joined) showLobbyInfo();
+render();
+connect();
+</script>
+</body>
+</html>
