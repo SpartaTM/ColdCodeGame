@@ -4,7 +4,6 @@ using System.Linq;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-/// <summary>Данные одного игрока (гнома).</summary>
 [Serializable]
 public class PlayerData
 {
@@ -52,7 +51,7 @@ public class PlayerData
     }
 }
 
-/// <summary>Точные имена сцен проекта.</summary>
+
 public static class SceneNames
 {
     public const string Title = "TitleScene";
@@ -66,7 +65,6 @@ public static class SceneNames
     public const string Final = "FinalScene";
 }
 
-/// <summary>Синглтон с данными игроков, очками и переключением сцен.</summary>
 public class GameManager : MonoBehaviour
 {
     private static GameManager _instance;
@@ -95,7 +93,7 @@ public class GameManager : MonoBehaviour
         }
     }
 
-    /// <summary>Гарантирует, что менеджер существует (можно звать из любой сцены).</summary>
+   
     public static GameManager EnsureExists() { return Instance; }
 
     private static readonly string[] DefaultColors =
@@ -108,13 +106,13 @@ public class GameManager : MonoBehaviour
 
     public IReadOnlyList<PlayerData> Players { get { return players; } }
 
-    /// <summary>Номер мини-игры (1..3), которая идёт или только что закончилась. 0 — ни одной.</summary>
+   
     public int CurrentMiniGame { get; private set; }
 
-    /// <summary>Изменился состав игроков (вход / выход / смена имени или цвета).</summary>
+   
     public event Action OnPlayersChanged;
 
-    /// <summary>Изменились очки.</summary>
+
     public event Action OnScoresChanged;
 
     private void Awake()
@@ -153,11 +151,11 @@ public class GameManager : MonoBehaviour
         }
     }
 
-    // ------------------------------------------------------------------
-    // Игроки
-    // ------------------------------------------------------------------
 
-    /// <summary>Регистрирует игрока. Если playerId уже есть — обновляет имя и цвет (переподключение).</summary>
+    // Игроки
+
+
+  
     public PlayerData RegisterPlayer(string playerId, string playerName, string colorHex)
     {
         if (string.IsNullOrWhiteSpace(playerId)) return null;
@@ -219,11 +217,7 @@ public class GameManager : MonoBehaviour
         return ColorUtility.TryParseHtmlString(hex, out c) ? hex.ToUpperInvariant() : null;
     }
 
-    // ------------------------------------------------------------------
     // Очки
-    // ------------------------------------------------------------------
-
-    /// <summary>Добавляет очки игроку за раунд мини-игры game (1..3).</summary>
     public void AddRoundScore(string playerId, int game, int points)
     {
         PlayerData p = GetPlayer(playerId);
@@ -232,7 +226,6 @@ public class GameManager : MonoBehaviour
         if (OnScoresChanged != null) OnScoresChanged();
     }
 
-    /// <summary>Устанавливает итоговые очки игрока за мини-игру game (1..3).</summary>
     public void SetRoundScore(string playerId, int game, int score)
     {
         PlayerData p = GetPlayer(playerId);
@@ -241,7 +234,6 @@ public class GameManager : MonoBehaviour
         if (OnScoresChanged != null) OnScoresChanged();
     }
 
-    /// <summary>Рейтинг за конкретную мини-игру.</summary>
     public List<PlayerData> GetRoundRanking(int game)
     {
         return players
@@ -250,7 +242,6 @@ public class GameManager : MonoBehaviour
             .ToList();
     }
 
-    /// <summary>Рейтинг по общему счёту (по убыванию).</summary>
     public List<PlayerData> GetOverallRanking()
     {
         return players
@@ -259,15 +250,12 @@ public class GameManager : MonoBehaviour
             .ToList();
     }
 
-    /// <summary>Лучший игрок на данный момент. null — если игроков нет или ни у кого нет очков.</summary>
     public PlayerData GetCurrentLeader()
     {
-        // Если игроки уже подключились, лидер определяется даже при нулевом счёте.
-        // При равенстве очков порядок стабилизируется по имени в GetOverallRanking().
+        // Если игроки уже подключились, лидер определяется даже при нулевом счёте
+        // При равенстве очков порядок стабилизируется по имени в GetOverallRanking()
         return GetOverallRanking().FirstOrDefault();
     }
-
-    /// <summary>Полный сброс очков и флага «превращён в игрушку» (игроки остаются).</summary>
     public void ResetAllScores()
     {
         foreach (PlayerData p in players)
@@ -281,7 +269,6 @@ public class GameManager : MonoBehaviour
         if (OnScoresChanged != null) OnScoresChanged();
     }
 
-    /// <summary>Сброс очков одной мини-игры (для «Играть снова»).</summary>
     public void ResetGameScores(int game)
     {
         if (game < 1 || game > 3) return;
@@ -289,10 +276,8 @@ public class GameManager : MonoBehaviour
         if (OnScoresChanged != null) OnScoresChanged();
     }
 
-    // ------------------------------------------------------------------
     // Переключение сцен
-    // ------------------------------------------------------------------
-
+ 
     public void LoadScene(string sceneName)
     {
         Time.timeScale = 1f;
@@ -306,7 +291,6 @@ public class GameManager : MonoBehaviour
     public void LoadBalloonsCutscene() { LoadScene(SceneNames.BalloonsCutscene); }
     public void LoadFinal() { LoadScene(SceneNames.Final); }
 
-    /// <summary>Загружает мини-игру 1, 2 или 3 (очки этой мини-игры обнуляются).</summary>
     public void LoadMiniGame(int game)
     {
         string sceneName;
@@ -324,20 +308,17 @@ public class GameManager : MonoBehaviour
         LoadScene(sceneName);
     }
 
-    /// <summary>Новая игра с нуля: сброс очков и запуск Игры 1.</summary>
     public void StartNewGame()
     {
         ResetAllScores();
         LoadMiniGame(1);
     }
 
-    /// <summary>«Играть снова» — перезапуск текущей мини-игры.</summary>
     public void ReplayCurrentMiniGame()
     {
         LoadMiniGame(CurrentMiniGame >= 1 ? CurrentMiniGame : 1);
     }
 
-    /// <summary>«Далее по сюжету»: после Игры 1 — дымоход, после 2 — шарики, после 3 — финал.</summary>
     public void LoadNextAfterMiniGame()
     {
         switch (CurrentMiniGame)
@@ -349,7 +330,6 @@ public class GameManager : MonoBehaviour
         }
     }
 
-    /// <summary>Для катсцен: что открыть после неё (вызывать в конце катсцены).</summary>
     public void LoadAfterCutscene(string cutsceneSceneName)
     {
         switch (cutsceneSceneName)
