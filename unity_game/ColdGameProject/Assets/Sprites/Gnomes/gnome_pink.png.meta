@@ -1,0 +1,327 @@
+fileFormatVersion: 2
+guid: 8a943161fad7d3c4eb0d70406ccceba8
+TextureImporter:
+  internalIDToNameTable:
+  - first:
+      213: -9108206594425633283
+    second: gnome_pink_0
+  - first:
+      213: 2665294828392564244
+    second: gnome_pink_1
+  - first:
+      213: -825514200052789339
+    second: gnome_pink_2
+  - first:
+      213: -3268343459645384252
+    second: gnome_pink_3
+  - first:
+      213: -6811006275322148783
+    second: gnome_pink_4
+  externalObjects: {}
+  serializedVersion: 13
+  mipmaps:
+    mipMapMode: 0
+    enableMipMap: 0
+    sRGBTexture: 1
+    linearTexture: 0
+    fadeOut: 0
+    borderMipMap: 0
+    mipMapsPreserveCoverage: 0
+    alphaTestReferenceValue: 0.5
+    mipMapFadeDistanceStart: 1
+    mipMapFadeDistanceEnd: 3
+  bumpmap:
+    convertToNormalMap: 0
+    externalNormalMap: 0
+    heightScale: 0.25
+    normalMapFilter: 0
+    flipGreenChannel: 0
+  isReadable: 0
+  streamingMipmaps: 0
+  streamingMipmapsPriority: 0
+  vTOnly: 0
+  ignoreMipmapLimit: 0
+  grayScaleToAlpha: 0
+  generateCubemap: 6
+  cubemapConvolution: 0
+  seamlessCubemap: 0
+  textureFormat: 1
+  maxTextureSize: 2048
+  textureSettings:
+    serializedVersion: 2
+    filterMode: 1
+    aniso: 1
+    mipBias: 0
+    wrapU: 1
+    wrapV: 1
+    wrapW: 1
+  nPOTScale: 0
+  lightmap: 0
+  compressionQuality: 50
+  spriteMode: 2
+  spriteExtrude: 1
+  spriteMeshType: 1
+  alignment: 0
+  spritePivot: {x: 0.5, y: 0.5}
+  spritePixelsToUnits: 100
+  spriteBorder: {x: 0, y: 0, z: 0, w: 0}
+  spriteGenerateFallbackPhysicsShape: 1
+  alphaUsage: 1
+  alphaIsTransparency: 1
+  spriteTessellationMethod: 0
+  spriteTessellationDetail: -1
+  spriteGeometrySubdivision: -1
+  textureType: 8
+  textureShape: 1
+  singleChannelComponent: 0
+  flipbookRows: 1
+  flipbookColumns: 1
+  maxTextureSizeSet: 0
+  compressionQualitySet: 0
+  textureFormatSet: 0
+  ignorePngGamma: 0
+  applyGammaDecoding: 0
+  swizzle: 50462976
+  cookieLightType: 0
+  platformSettings:
+  - serializedVersion: 4
+    buildTarget: DefaultTexturePlatform
+    maxTextureSize: 2048
+    resizeAlgorithm: 0
+    textureFormat: -1
+    textureCompression: 1
+    compressionQuality: 50
+    crunchedCompression: 0
+    allowsAlphaSplitting: 0
+    overridden: 0
+    ignorePlatformSupport: 0
+    androidETC2FallbackOverride: 0
+    forceMaximumCompressionQuality_BC6H_BC7: 0
+  - serializedVersion: 4
+    buildTarget: Standalone
+    maxTextureSize: 2048
+    resizeAlgorithm: 0
+    textureFormat: -1
+    textureCompression: 1
+    compressionQuality: 50
+    crunchedCompression: 0
+    allowsAlphaSplitting: 0
+    overridden: 0
+    ignorePlatformSupport: 0
+    androidETC2FallbackOverride: 0
+    forceMaximumCompressionQuality_BC6H_BC7: 0
+  - serializedVersion: 4
+    buildTarget: WebGL
+    maxTextureSize: 2048
+    resizeAlgorithm: 0
+    textureFormat: -1
+    textureCompression: 1
+    compressionQuality: 50
+    crunchedCompression: 0
+    allowsAlphaSplitting: 0
+    overridden: 0
+    ignorePlatformSupport: 0
+    androidETC2FallbackOverride: 0
+    forceMaximumCompressionQuality_BC6H_BC7: 0
+  spriteSheet:
+    serializedVersion: 2
+    sprites:
+    - serializedVersion: 2
+      name: gnome_pink_0
+      rect:
+        serializedVersion: 2
+        x: 0
+        y: 196
+        width: 153
+        height: 206
+      alignment: 0
+      pivot: {x: 0.5, y: 0.5}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline:
+      - - {x: 76.5, y: -103}
+        - {x: 76.5, y: -103}
+        - {x: 76.5, y: -61}
+        - {x: 76.5, y: -63}
+        - {x: 76.5, y: -48}
+        - {x: 76.5, y: -38}
+        - {x: 76.5, y: 50}
+        - {x: 76.5, y: 103}
+        - {x: -76.5, y: 103}
+        - {x: -76.5, y: 57}
+        - {x: -76.5, y: -103}
+        - {x: -76.5, y: -103}
+        - {x: 76.5, y: -103}
+      physicsShape: []
+      tessellationDetail: 0
+      bones: []
+      spriteID: df5c3661c56299180800000000000000
+      internalID: -9108206594425633283
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
+    - serializedVersion: 2
+      name: gnome_pink_1
+      rect:
+        serializedVersion: 2
+        x: 155
+        y: 138
+        width: 707
+        height: 645
+      alignment: 0
+      pivot: {x: 0.5, y: 0.5}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline:
+      - - {x: 193, y: -235}
+        - {x: 177, y: -142}
+        - {x: 179, y: -61}
+        - {x: 214, y: -63}
+        - {x: 298, y: -48}
+        - {x: 344, y: -38}
+        - {x: 344, y: 50}
+        - {x: 163, y: 317}
+        - {x: -185, y: 317}
+        - {x: -353.5, y: 57}
+        - {x: -353.5, y: -257}
+        - {x: -324, y: -317}
+        - {x: 205, y: -317}
+      physicsShape: []
+      tessellationDetail: 0
+      bones: []
+      spriteID: 416460c66870df420800000000000000
+      internalID: 2665294828392564244
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
+    - serializedVersion: 2
+      name: gnome_pink_2
+      rect:
+        serializedVersion: 2
+        x: 721
+        y: 178
+        width: 160
+        height: 204
+      alignment: 0
+      pivot: {x: 0.5, y: 0.5}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline:
+      - - {x: 80, y: -102}
+        - {x: 80, y: -102}
+        - {x: 80, y: -61}
+        - {x: 80, y: -63}
+        - {x: 80, y: -48}
+        - {x: 80, y: -38}
+        - {x: 80, y: 50}
+        - {x: 80, y: 102}
+        - {x: -80, y: 102}
+        - {x: -80, y: 57}
+        - {x: -80, y: -102}
+        - {x: -80, y: -102}
+        - {x: 80, y: -102}
+      physicsShape: []
+      tessellationDetail: 0
+      bones: []
+      spriteID: 5af00d4753f2b84f0800000000000000
+      internalID: -825514200052789339
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
+    - serializedVersion: 2
+      name: gnome_pink_3
+      rect:
+        serializedVersion: 2
+        x: 219
+        y: 0
+        width: 211
+        height: 144
+      alignment: 0
+      pivot: {x: 0.5, y: 0.5}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline:
+      - - {x: 105.5, y: -72}
+        - {x: 105.5, y: -72}
+        - {x: 105.5, y: -61}
+        - {x: 105.5, y: -63}
+        - {x: 105.5, y: -48}
+        - {x: 105.5, y: -38}
+        - {x: 105.5, y: 50}
+        - {x: 105.5, y: 72}
+        - {x: -105.5, y: 72}
+        - {x: -105.5, y: 57}
+        - {x: -105.5, y: -72}
+        - {x: -105.5, y: -72}
+        - {x: 105.5, y: -72}
+      physicsShape: []
+      tessellationDetail: 0
+      bones: []
+      spriteID: 4c99ddb90f284a2d0800000000000000
+      internalID: -3268343459645384252
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
+    - serializedVersion: 2
+      name: gnome_pink_4
+      rect:
+        serializedVersion: 2
+        x: 439
+        y: 3
+        width: 198
+        height: 137
+      alignment: 0
+      pivot: {x: 0.5, y: 0.5}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline:
+      - - {x: 99, y: -68.5}
+        - {x: 99, y: -68.5}
+        - {x: 99, y: -61}
+        - {x: 99, y: -63}
+        - {x: 99, y: -48}
+        - {x: 99, y: -38}
+        - {x: 99, y: 50}
+        - {x: 99, y: 68.5}
+        - {x: -99, y: 68.5}
+        - {x: -99, y: 57}
+        - {x: -99, y: -68.5}
+        - {x: -99, y: -68.5}
+        - {x: 99, y: -68.5}
+      physicsShape: []
+      tessellationDetail: 0
+      bones: []
+      spriteID: 158877cf0e17a71a0800000000000000
+      internalID: -6811006275322148783
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
+    outline: []
+    customData: 
+    physicsShape: []
+    bones: []
+    spriteID: 76ef180edda497b4f8248fde612e76eb
+    internalID: 0
+    vertices: []
+    indices: 
+    edges: []
+    weights: []
+    secondaryTextures: []
+    spriteCustomMetadata:
+      entries: []
+    nameFileIdTable:
+      gnome_pink_0: -9108206594425633283
+      gnome_pink_1: 2665294828392564244
+      gnome_pink_2: -825514200052789339
+      gnome_pink_3: -3268343459645384252
+      gnome_pink_4: -6811006275322148783
+  mipmapLimitGroupName: 
+  pSDRemoveMatte: 0
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 

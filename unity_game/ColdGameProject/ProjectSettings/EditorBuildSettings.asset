@@ -5,8 +5,35 @@ EditorBuildSettings:
   m_ObjectHideFlags: 0
   serializedVersion: 2
   m_Scenes:
-  - enabled: 1
+  - enabled: 0
     path: Assets/Scenes/SampleScene.unity
     guid: 8c9cfa26abfee488c85f1582747f6a02
+  - enabled: 1
+    path: Assets/Scenes/TitleScene.unity
+    guid: 2c958108e696c8b409eb84c5c00d953c
+  - enabled: 1
+    path: Assets/Scenes/LobbyScene.unity
+    guid: f9f83ae545f36bb47bc2f9d85515bf3e
+  - enabled: 1
+    path: Assets/Scenes/MiniGame1Scene.unity
+    guid: 6f2477cec1c07454bb3097d4e9a27e19
+  - enabled: 1
+    path: Assets/Scenes/MiniGame2Scene.unity
+    guid: b54491649e67c994c8153288102e90bc
+  - enabled: 1
+    path: Assets/Scenes/MiniGame3Scene.unity
+    guid: ab05f5736d6785041a40f84b9ed0e083
+  - enabled: 1
+    path: Assets/Scenes/IntroCutsceneScene.unity
+    guid: 6cb6b1274a2d3094a9424d75e0c41894
+  - enabled: 1
+    path: Assets/Scenes/FinalScene.unity
+    guid: bd095ae2fc25dfc4c8c5e41c48ea4ea3
+  - enabled: 1
+    path: Assets/Scenes/ChimneyCutsceneScene.unity
+    guid: 1831a50979d902641a22580fa8333ec8
+  - enabled: 1
+    path: Assets/Scenes/BalloonsCutsceneScene.unity
+    guid: d2dee73f82686094aae1f69e4f794296
   m_configObjects:
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 2bcd2660ca9b64942af0de543d8d7100, type: 3}
