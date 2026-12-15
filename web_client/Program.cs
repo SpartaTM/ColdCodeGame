@@ -1,17 +1,27 @@
 // Лёгкий мост: Unity (host) <-> телефоны игроков.
 // Запуск: dotnet run
 using System.Collections.Concurrent;
+using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 
 var port = int.TryParse(Environment.GetEnvironmentVariable("PORT"), out var envPort) ? envPort : 3000;
 
+var httpsPort = int.TryParse(Environment.GetEnvironmentVariable("HTTPS_PORT"), out var envHttps) ? envHttps : 3443;
+
 var builder = WebApplication.CreateBuilder(args);
-builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+var cert = Hub.LoadOrCreateCert();
+builder.WebHost.ConfigureKestrel(o =>
+{
+    o.ListenAnyIP(port);                                   // http  — для Unity (ws://localhost:3000)
+    o.ListenAnyIP(httpsPort, l => l.UseHttps(cert));       // https — для телефонов (нужен для гироскопа)
+});
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
 var app = builder.Build();
 
@@ -40,21 +50,30 @@ app.UseStaticFiles(new StaticFileOptions
 app.MapGet("/info", (HttpContext c) =>
 {
     c.Response.Headers["Access-Control-Allow-Origin"] = "*";
-    return Results.Json(new { urls = Hub.LanUrls(port), port, players = Hub.ConnectedPlayers, mode = Hub.Mode });
+    return Results.Json(new
+    {
+        urls = Hub.LanUrls("https", httpsPort),      // для QR-кода (гироскоп работает только тут)
+        httpUrls = Hub.LanUrls("http", port),
+        port,
+        httpsPort,
+        players = Hub.Players.Count,
+        mode = Hub.Mode
+    });
 });
 
 Console.WriteLine("\n🎄 Gnome controller запущен");
 Console.WriteLine($"   Unity (host):  ws://localhost:{port}?role=host");
-Console.WriteLine("   Игроки:        " + string.Join("  |  ", Hub.LanUrls(port).DefaultIfEmpty($"http://<IP>:{port}")) + "\n");
+Console.WriteLine("   Игроки (QR):   " + string.Join("  |  ", Hub.LanUrls("https", httpsPort).DefaultIfEmpty($"https://<IP>:{httpsPort}")));
+Console.WriteLine("   Без гироскопа: " + string.Join("  |  ", Hub.LanUrls("http", port).DefaultIfEmpty($"http://<IP>:{port}")) + "\n");
 app.Run();
 
 // ---------------------------------------------------------------------------
 
 sealed class Player
 {
-    public volatile Conn? Conn;
-    public volatile string? Join;
-    public volatile bool Toy;
+    public Conn? Conn;
+    public string? Join;   // последнее сообщение join (JSON) — для повтора, если Unity перезапустили
+    public bool Toy;
 }
 
 /// <summary>Обёртка над WebSocket: безопасная отправка из нескольких потоков и приём целого сообщения.</summary>
@@ -105,129 +124,61 @@ sealed class Conn(WebSocket ws)
 
 static class Hub
 {
-    static readonly string[] Modes = ["waiting", "lobby", "game1", "game2", "game3"];
+    static readonly string[] Modes = ["lobby", "game1", "game2", "game3"];
     static readonly Regex IdRx = new(@"^[\w-]{1,40}$");
     static readonly Regex ColorRx = new("^#[0-9a-fA-F]{6}$");
 
     public static volatile string Mode = "lobby";
-    static readonly ConcurrentDictionary<string, Player> Players = new();
-    static readonly object SessionLock = new();
-    static string _sessionId = Guid.NewGuid().ToString("N");
-    static string? _unitySession;
-    static volatile Conn? _host;
-    static volatile Conn? _readyHost;
-
-    public static int ConnectedPlayers => Players.Values.Count(p => p.Join != null && p.Conn != null);
+    public static readonly ConcurrentDictionary<string, Player> Players = new();
+    static Conn? _host;
 
     // ---------- Unity ----------
     public static async Task RunHost(Conn c)
     {
-        Conn? old;
-        lock (SessionLock)
-        {
-            old = _host;
-            _host = c;
-            _readyHost = null;
-        }
+        var old = Interlocked.Exchange(ref _host, c);
         if (old != null) await old.CloseAsync("replaced by new host");
         Console.WriteLine("[host] Unity подключена");
 
-        bool firstMode = true;
-        while (await c.ReceiveAsync() is { } text && _host == c)
+        // Если Unity перезапустили — повторяем входы уже известных игроков
+        foreach (var p in Players.Values)
+            if (p.Join is { } j) await c.SendAsync(j);
+
+        while (await c.ReceiveAsync() is { } text)
         {
             if (!TryParse(text, out var m)) continue;
-
-            if (Str(m["type"]) == "startSession" &&
-                Guid.TryParseExact(Str(m["unitySession"]), "N", out var unitySession))
-            {
-                if (!await StartSession(c, unitySession.ToString("N"))) break;
-                firstMode = true;
-                continue;
-            }
-
-            if (_readyHost != c) continue;
 
             switch (Str(m["type"]))
             {
                 case "setMode" when Str(m["mode"]) is { } mode && Modes.Contains(mode):
-                    // Unity повторно отправляет последний режим после переподключения.
-                    bool restoringMode = firstMode && Mode == mode;
-                    firstMode = false;
-                    if (restoringMode) break;
-
-                    Task broadcast;
-                    lock (SessionLock)
-                    {
-                        if (_readyHost != c) break;
-                        Mode = mode;
-                        var msg = new JsonObject { ["type"] = "setMode", ["mode"] = mode }.ToJsonString();
-                        broadcast = Task.WhenAll(Players.Values.Select(p =>
-                        {
-                            p.Toy = false;
-                            return p.Conn?.SendAsync(msg) ?? Task.CompletedTask;
-                        }));
-                    }
-                    await broadcast;
+                    Mode = mode;
+                    foreach (var p in Players.Values) p.Toy = false; // новый режим сбрасывает «игрушек»
+                    var msg = new JsonObject { ["type"] = "setMode", ["mode"] = mode }.ToJsonString();
+                    await Task.WhenAll(Players.Values.Select(p => p.Conn?.SendAsync(msg) ?? Task.CompletedTask));
                     Console.WriteLine($"[mode] {mode}");
                     break;
 
-                case "setPlayerMode" when Str(m["playerId"]) is { } id:
+                case "setPlayerMode" when Str(m["playerId"]) is { } id && Players.TryGetValue(id, out var pl):
                     var pm = Str(m["mode"]) ?? "";
+                    pl.Toy = pm == "toy";
                     var o = new JsonObject { ["type"] = "setPlayerMode", ["playerId"] = id, ["mode"] = pm };
-                    Task update;
-                    lock (SessionLock)
+                    await (pl.Conn?.SendAsync(o.ToJsonString()) ?? Task.CompletedTask);
+                    break;
+
+                case "answerResult" when Str(m["playerId"]) is { } rid && Players.TryGetValue(rid, out var rp):
+                    var ro = new JsonObject
                     {
-                        if (_readyHost != c || !Players.TryGetValue(id, out var pl)) break;
-                        pl.Toy = Mode == "game2" && pm == "toy";
-                        update = pl.Conn?.SendAsync(o.ToJsonString()) ?? Task.CompletedTask;
-                    }
-                    await update;
+                        ["type"] = "answerResult",
+                        ["playerId"] = rid,
+                        ["correct"] = m["correct"] is JsonValue cv && cv.TryGetValue<bool>(out var cb) && cb
+                    };
+                    if (Num(m["correctIndex"], out var ci) && ci >= 0 && ci <= 3 && ci == Math.Floor(ci)) ro["correctIndex"] = (int)ci;
+                    await (rp.Conn?.SendAsync(ro.ToJsonString()) ?? Task.CompletedTask);
                     break;
             }
         }
 
-        lock (SessionLock)
-        {
-            if (_host == c) _host = null;
-            if (_readyHost == c) _readyHost = null;
-        }
+        Interlocked.CompareExchange(ref _host, null, c);
         Console.WriteLine("[host] отключена");
-    }
-
-    static async Task<bool> StartSession(Conn host, string unitySession)
-    {
-        Conn[] previousPhones = [];
-        Task[] ready;
-        string session;
-        lock (SessionLock)
-        {
-            if (_host != host) return false;
-            if (_unitySession != unitySession)
-            {
-                _unitySession = unitySession;
-                _sessionId = Guid.NewGuid().ToString("N");
-                Mode = "lobby";
-                previousPhones = Players.Values.Select(p => p.Conn).OfType<Conn>().ToArray();
-                Players.Clear();
-                Console.WriteLine("[session] Список игроков очищен");
-            }
-
-            session = _sessionId;
-            var acknowledgement = new JsonObject { ["type"] = "sessionReady", ["sessionId"] = session };
-            ready = new[] {host.SendAsync(acknowledgement.ToJsonString())}
-                .Concat(Players.Values.Where(p => p.Conn != null && p.Join != null).Select(p => host.SendAsync(p.Join!)))
-                .ToArray();
-            _readyHost = host;
-        }
-
-        await Task.WhenAll(ready);
-        string reset = new JsonObject { ["type"] = "sessionReset", ["sessionId"] = session }.ToJsonString();
-        await Task.WhenAll(previousPhones.Select(async phone =>
-        {
-            await phone.SendAsync(reset);
-            await phone.CloseAsync("session reset");
-        }));
-        return true;
     }
 
     // ---------- Телефон ----------
@@ -235,45 +186,32 @@ static class Hub
     {
         if (id is null || !IdRx.IsMatch(id)) id = "p_" + Guid.NewGuid().ToString("N")[..8];
 
-        Player p;
-        string session;
-        Conn? old;
-        Task sync;
-        lock (SessionLock)
-        {
-            session = _sessionId;
-            p = Players.GetOrAdd(id, _ => new Player());
-            old = p.Conn;
-            p.Conn = c;
-            sync = c.SendAsync(new JsonObject
-            {
-                ["type"] = "setMode",
-                ["mode"] = Mode,
-                ["sessionId"] = session,
-                ["playerId"] = id,
-                ["playerMode"] = p.Toy ? "toy" : ""
-            }.ToJsonString());
-        }
-        if (old != null) await old.CloseAsync("duplicate");
-        await sync;
+        var p = Players.GetOrAdd(id, _ => new Player());
+        var old = p.Conn;
+        p.Conn = c;
+        if (old != null && old != c) await old.CloseAsync("duplicate");
 
-        while (await c.ReceiveAsync() is { } text && p.Conn == c)
+        // Сразу синхронизируем телефон с текущим состоянием
+        await c.SendAsync(new JsonObject { ["type"] = "setMode", ["mode"] = Mode }.ToJsonString());
+        if (p.Toy)
+            await c.SendAsync(new JsonObject { ["type"] = "setPlayerMode", ["playerId"] = id, ["mode"] = "toy" }.ToJsonString());
+
+        while (await c.ReceiveAsync() is { } text)
         {
             if (!TryParse(text, out var m)) continue;
 
             var type = Str(m["type"]);
-            if (type != "join" && (p.Join is null || !IsGameCommand(Mode, type))) continue;
             var o = new JsonObject { ["type"] = type, ["playerId"] = id }; // playerId берём от соединения, а не от клиента
 
             switch (type)
             {
                 case "join":
-                    if (Str(m["sessionId"]) != session) continue;
                     var name = (Str(m["name"]) ?? "Гном").Trim();
                     if (name.Length > 16) name = name[..16];
                     var color = Str(m["color"]);
                     o["name"] = name.Length == 0 ? "Гном" : name;
                     o["color"] = color != null && ColorRx.IsMatch(color) ? color.ToUpperInvariant() : "#FF3B30";
+                    p.Join = o.ToJsonString();
                     break;
 
                 case "answer":
@@ -295,54 +233,62 @@ static class Hub
                     continue;
             }
 
-            Task send;
-            lock (SessionLock)
-            {
-                if (session != _sessionId || p.Conn != c) break;
-                string payload = o.ToJsonString();
-                if (type == "join") p.Join = payload;
-                send = _readyHost?.SendAsync(payload) ?? Task.CompletedTask;
-            }
-            await send;
+            if (_host is { } h) await h.SendAsync(o.ToJsonString());
         }
 
-        Task leave = Task.CompletedTask;
-        lock (SessionLock)
+        if (p.Conn == c)
         {
-            if (p.Conn == c)
-            {
-                p.Conn = null;
-                if (session == _sessionId && p.Join != null && _readyHost is { } h)
-                    leave = ResetAndNotify(h, id, Mode);
-            }
+            p.Conn = null;
+            // Необязательное событие, Unity может его игнорировать
+            if (_host is { } h) await h.SendAsync(new JsonObject { ["type"] = "leave", ["playerId"] = id }.ToJsonString());
         }
-        await leave;
     }
-
-    static async Task ResetAndNotify(Conn host, string playerId, string mode)
-    {
-        string? axis = mode switch { "game1" => "tilt", "game3" => "fly", _ => null };
-        if (axis != null)
-            await host.SendAsync(new JsonObject { ["type"] = axis, ["playerId"] = playerId, ["value"] = 0 }.ToJsonString());
-
-        await host.SendAsync(new JsonObject { ["type"] = "leave", ["playerId"] = playerId }.ToJsonString());
-    }
-
-    static bool IsGameCommand(string mode, string? type) => mode switch
-    {
-        "game1" => type is "answer" or "tilt",
-        "game2" => type is "climb" or "sabotage",
-        "game3" => type == "fly",
-        _ => false
-    };
 
     // ---------- утилиты ----------
-    public static IEnumerable<string> LanUrls(int port) =>
+    public static List<string> LanIps() =>
         NetworkInterface.GetAllNetworkInterfaces()
             .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
             .SelectMany(n => n.GetIPProperties().UnicastAddresses)
             .Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork)
-            .Select(a => $"http://{a.Address}:{port}");
+            .Select(a => a.Address.ToString())
+            .ToList();
+
+    public static IEnumerable<string> LanUrls(string scheme, int port) =>
+        LanIps().Select(ip => $"{scheme}://{ip}:{port}");
+
+    /// <summary>Самоподписанный сертификат на все IP компьютера. Хранится в cert-xxxx.pfx рядом с программой.</summary>
+    public static X509Certificate2 LoadOrCreateCert()
+    {
+        var ips = LanIps();
+        ips.Sort(StringComparer.Ordinal);
+        var tag = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join(",", ips))))[..8];
+        var file = Path.Combine(AppContext.BaseDirectory, $"cert-{tag}.pfx");
+
+        byte[] pfx;
+        if (File.Exists(file)) pfx = File.ReadAllBytes(file);
+        else
+        {
+            pfx = MakeCertPfx(ips);
+            try { File.WriteAllBytes(file, pfx); } catch { /* не страшно: сделаем новый при следующем запуске */ }
+        }
+        return X509CertificateLoader.LoadPkcs12(pfx, null, X509KeyStorageFlags.Exportable);
+    }
+
+    static byte[] MakeCertPfx(IEnumerable<string> ips)
+    {
+        using var rsa = RSA.Create(2048);
+        var req = new CertificateRequest("CN=gnome-controller", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var san = new SubjectAlternativeNameBuilder();
+        san.AddDnsName("localhost");
+        san.AddIpAddress(IPAddress.Loopback);
+        foreach (var ip in ips) san.AddIpAddress(IPAddress.Parse(ip));
+        req.CertificateExtensions.Add(san.Build());
+        req.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, false));
+        req.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, false));
+        req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.1")], false));
+        using var cert = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(700));
+        return cert.Export(X509ContentType.Pfx);
+    }
 
     static bool TryParse(string text, out JsonObject obj)
     {
@@ -355,6 +301,6 @@ static class Hub
     static bool Num(JsonNode? n, out double d)
     {
         d = 0;
-        return n is JsonValue v && v.TryGetValue<double>(out d) && double.IsFinite(d);
+        return n is JsonValue v && v.TryGetValue<double>(out d) && !double.IsNaN(d);
     }
 }
