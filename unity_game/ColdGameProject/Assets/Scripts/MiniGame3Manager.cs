@@ -1,524 +1,359 @@
-using System.Collections;
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
-/// <summary>
-/// Мини-игра 3 «Полёт домой» (MiniGame3Scene).
-/// Гномы летят на воздушных шарах вдогонку за санями Санты сквозь метель.
-/// У каждого игрока своя полоса: шар двигается вверх/вниз (кнопки «fly» на телефоне
-/// или перетаскивание мышью/пальцем на доске), нужно собирать подарки и облетать тучи.
-/// Рейтинг: очки за собранные подарки (туча отнимает очки и оглушает).
-/// </summary>
 public class MiniGame3Manager : MonoBehaviour
 {
-    [Header("Игроки")]
-    public int minPlayers = 2;
-    public float roundSeconds = 60f;
-    public TMP_FontAsset font;
+    [System.Serializable]
+    private struct PilotArt
+    {
+        public Sprite body;
+        public Sprite boot;
+    }
 
     [Header("Спрайты")]
-    public Sprite balloonSprite;
-    public Sprite cloudSprite;
-    public Sprite[] giftSprites;
+    [SerializeField] private Sprite balloonSprite;
+    [SerializeField] private Sprite cloudSprite;
+    [SerializeField] private Sprite[] giftSprites;
+    [SerializeField] private PilotArt blue;
+    [SerializeField] private PilotArt green;
+    [SerializeField] private PilotArt pink;
+    [SerializeField] private PilotArt red;
+    [SerializeField] private PilotArt yellow;
 
-    [Header("Поле")]
-    public RectTransform fieldArea;      // область полёта (все полосы)
-    public float balloonXFraction = 0.18f;
-    public float balloonMoveSpeed = 420f; // px/сек при значении «fly» = 1
-    public float itemSpeed = 360f;        // скорость предметов
-    public float maxItemSpeed = 560f;
-    public float spawnIntervalStart = 1.0f;
-    public float spawnIntervalEnd = 0.55f;
-    public float giftChance = 0.65f;
-    public int giftPoints = 10;
-    public int cloudPenalty = 5;
-    public float stunSeconds = 1.1f;
+    [Header("Раунд")]
+    [SerializeField, Min(1)] private int minPlayers = 2;
+    [SerializeField, Min(1f)] private float roundSeconds = 60f;
+    [SerializeField, Min(0)] private int giftPoints = 10;
+    [SerializeField, Min(0)] private int cloudPenalty = 5;
+    [SerializeField, Min(0f)] private float stunSeconds = 0.9f;
+    [SerializeField] private RectTransform fieldArea;
+    [SerializeField] private GameObject hudRoot;
+    [SerializeField] private TMP_FontAsset font;
+    [SerializeField] private TMP_Text timerText;
+    [SerializeField] private TMP_Text statusText;
+    [SerializeField] private RoundLeaderboardUI roundLeaderboard;
 
-    [Header("HUD")]
-    public TMP_Text timerText;
-    public TMP_Text statusText;
-    public TMP_Text hintText;
-    public GameObject rulesPanel;
-    public Button startButton;
-    public RoundLeaderboardUI roundLeaderboard;
+    private const float PilotX = 0.14f;
+    private const float MinAltitude = 0.22f;
+    private const float MaxAltitude = 0.78f;
+    private const float ClimbSpeed = 1.05f;
 
-    private class FlyPlayer
+    private static readonly float[] SpawnAltitudes = { 0.24f, 0.37f, 0.50f, 0.63f, 0.76f };
+
+    private sealed class Pilot
     {
-        public PlayerData data;
-        public RectTransform lane;
-        public RectTransform balloon;
-        public Image balloonImage;
-        public TMP_Text scoreLabel;
-        public float value;            // -1..1 с телефона
-        public float y;                // позиция внутри полосы
-        public float pointerTargetY;   // цель при перетаскивании
-        public bool hasPointerTarget;
-        public float stunUntil;
-        public int score;
+        public PlayerData player;
+        public RectTransform course;
+        public RectTransform rig;
+        public CanvasGroup rigGroup;
+        public TMP_Text scoreText;
+        public readonly List<FlightItem> items = new List<FlightItem>();
+        public float altitude = 0.5f;
+        public float phoneInput;
+        public float stunnedUntil;
+        public bool hitVisible;
         public int gifts;
+        public int score;
     }
 
-    private class FlyingItem
+    private sealed class FlightItem
     {
-        public RectTransform rect;
-        public bool isGift;
-        public float y;
+        public RectTransform view;
+        public float x;
+        public float altitude;
+        public bool gift;
     }
 
-    private readonly List<FlyPlayer> flyers = new List<FlyPlayer>();
-    private readonly Dictionary<string, FlyPlayer> flyersById = new Dictionary<string, FlyPlayer>();
-    private readonly Dictionary<string, List<FlyingItem>> itemsByLane = new Dictionary<string, List<FlyingItem>>();
-
-    private NetworkManager networkManager;
-    private Coroutine spawnRoutine;
-    private bool roundStarted;
-    private bool roundFinished;
-    private float roundEndTime;
-    private float currentItemSpeed;
+    private readonly List<Pilot> pilots = new List<Pilot>();
+    private readonly Dictionary<string, Pilot> byId = new Dictionary<string, Pilot>();
+    private NetworkManager network;
+    private bool ready;
+    private bool playing;
+    private bool finished;
+    private bool lastSpawnWasCloud;
+    private float roundEnd;
+    private float nextSpawn;
+    private int displayedSecond = -1;
 
     private void OnEnable()
     {
-        GameManager.EnsureExists().OnPlayersChanged += HandlePlayersChanged;
-        networkManager = NetworkManager.EnsureExists();
-        networkManager.OnFly += OnPhoneFly;
-        networkManager.OnPlayerJoined += HandlePlayerJoined;
-
-        if (startButton != null)
-            startButton.onClick.AddListener(StartRound);
+        GameManager.EnsureExists().OnPlayersChanged += TryStart;
+        network = NetworkManager.EnsureExists();
+        network.OnFly += OnPhoneFly;
     }
 
     private void OnDisable()
     {
-        if (GameManager.HasInstance)
-            GameManager.Instance.OnPlayersChanged -= HandlePlayersChanged;
-
-        if (networkManager != null)
-        {
-            networkManager.OnFly -= OnPhoneFly;
-            networkManager.OnPlayerJoined -= HandlePlayerJoined;
-        }
-
-        if (startButton != null)
-            startButton.onClick.RemoveListener(StartRound);
+        if (GameManager.HasInstance) GameManager.Instance.OnPlayersChanged -= TryStart;
+        if (network != null) network.OnFly -= OnPhoneFly;
     }
 
     private void Start()
     {
-        if (roundLeaderboard != null) roundLeaderboard.Hide();
-        if (rulesPanel != null) rulesPanel.SetActive(true);
+        roundLeaderboard.Hide();
+        ShowTime(Mathf.CeilToInt(roundSeconds));
+        network.SendModeToPhones("game3");
+        ready = true;
+        TryStart();
+    }
 
-        NetworkManager.Instance.SendModeToPhones("game3");
-        UpdateWaitingStatus();
-        TryStartRound();
+    private void TryStart()
+    {
+        if (!ready || playing || finished) return;
+        var players = GameManager.Instance.Players;
+        if (players.Count < minPlayers)
+        {
+            statusText.text = $"Ожидаем гномов: {players.Count}/{minPlayers}";
+            return;
+        }
+
+        for (int i = 0; i < players.Count; i++)
+            AddPilot(players[i], i, players.Count);
+
+        float now = Time.unscaledTime;
+        roundEnd = now + roundSeconds;
+        nextSpawn = now + 0.7f;
+        playing = true;
+        statusText.text = $"Телефон: вверх и вниз · Подарок +{giftPoints} · Туча −{cloudPenalty}";
+    }
+
+    private void AddPilot(PlayerData player, int index, int count)
+    {
+        RectTransform lane = CreateRect(fieldArea, $"Lane_{index + 1}",
+            new Vector2(0f, 1f - (float)(index + 1) / count),
+            new Vector2(1f, 1f - (float)index / count));
+        lane.offsetMin = new Vector2(0f, 3f);
+        lane.offsetMax = new Vector2(0f, -3f);
+        Image laneShade = lane.gameObject.AddComponent<Image>();
+        laneShade.color = index % 2 == 0 ? new Color(0.055f, 0.12f, 0.25f, 0.78f)
+            : new Color(0.11f, 0.19f, 0.36f, 0.78f);
+        laneShade.raycastTarget = false;
+
+        RectTransform card = CreateRect(lane, "PilotInfo", Vector2.zero, new Vector2(0.17f, 1f));
+        Image cardShade = card.gameObject.AddComponent<Image>();
+        cardShade.color = new Color(0.045f, 0.09f, 0.19f, 0.9f);
+        cardShade.raycastTarget = false;
+
+        TMP_Text name = CreateText(card, "Name", 23f, new Vector2(0.08f, 0.49f), new Vector2(0.92f, 0.91f));
+        name.text = player.name;
+        name.richText = false;
+        TMP_Text score = CreateText(card, "Score", 19f, new Vector2(0.08f, 0.08f), new Vector2(0.92f, 0.48f));
+
+        RectTransform course = CreateRect(lane, "FlightPath", new Vector2(0.17f, 0f), Vector2.one);
+        course.gameObject.AddComponent<RectMask2D>();
+        RectTransform rig = CreateRect(course, "BalloonAndGnome", Vector2.zero, Vector2.zero);
+        SetPoint(rig, PilotX, 0.5f);
+        CanvasGroup rigGroup = rig.gameObject.AddComponent<CanvasGroup>();
+        rigGroup.blocksRaycasts = false;
+
+        AddArt(rig, "Balloons", balloonSprite, new Vector2(0.06f, 0.25f), new Vector2(0.94f, 1f));
+        PilotArt art = GetArt(player.GetColor());
+        AddArt(rig, "Gnome", art.body, new Vector2(0.24f, 0f), new Vector2(0.76f, 0.51f));
+        AddArt(rig, "Boot", art.boot, new Vector2(0.24f, 0f), new Vector2(0.76f, 0.51f));
+
+        var pilot = new Pilot { player = player, course = course, rig = rig, rigGroup = rigGroup, scoreText = score };
+        pilots.Add(pilot);
+        byId.Add(player.playerId, pilot);
+        GameManager.Instance.SetRoundScore(player.playerId, 3, 0);
+        RefreshScore(pilot, false);
+    }
+
+    private PilotArt GetArt(Color color)
+    {
+        Color.RGBToHSV(color, out float hue, out float saturation, out _);
+        if (saturation < 0.1f) return blue;
+        float degrees = hue * 360f;
+        if (degrees < 25f || degrees >= 350f) return red;
+        if (degrees < 75f) return yellow;
+        if (degrees < 165f) return green;
+        return degrees >= 260f ? pink : blue;
+    }
+
+    private void OnPhoneFly(string playerId, float value)
+    {
+        if (playing && byId.TryGetValue(playerId, out Pilot pilot))
+            pilot.phoneInput = Mathf.Clamp(value, -1f, 1f);
     }
 
     private void Update()
     {
-        if (!roundStarted || roundFinished)
-            return;
-
-        float dt = Time.deltaTime;
-
-        if (Time.time >= roundEndTime)
+        if (!playing) return;
+        float now = Time.unscaledTime;
+        if (now >= roundEnd)
         {
             FinishRound();
             return;
         }
 
-        if (timerText != null)
+        float dt = Time.unscaledDeltaTime;
+        ShowTime(Mathf.CeilToInt(roundEnd - now));
+        float progress = Mathf.Clamp01(1f - (roundEnd - now) / roundSeconds);
+        if (now >= nextSpawn)
         {
-            float left = Mathf.Max(0f, roundEndTime - Time.time);
-            timerText.text = Mathf.FloorToInt(left / 60f) + ":" + Mathf.FloorToInt(left % 60f).ToString("00");
+            SpawnWave();
+            nextSpawn = now + Mathf.Lerp(1.0f, 0.63f, progress);
         }
 
-        // Скорость предметов плавно растёт к концу раунда
-        float progress = 1f - Mathf.Clamp01((roundEndTime - Time.time) / roundSeconds);
-        currentItemSpeed = Mathf.Lerp(itemSpeed, maxItemSpeed, progress);
-
-        UpdateKeyboardInput();
-        UpdatePointerInput();
-
-        foreach (FlyPlayer fp in flyers)
+        float speed = Mathf.Lerp(0.34f, 0.55f, progress);
+        for (int i = 0; i < pilots.Count; i++)
         {
-            bool stunned = Time.time < fp.stunUntil;
+            Pilot pilot = pilots[i];
+            bool stunned = now < pilot.stunnedUntil;
             if (!stunned)
             {
-                if (fp.hasPointerTarget)
-                    fp.y = Mathf.MoveTowards(fp.y, fp.pointerTargetY, balloonMoveSpeed * 1.6f * dt);
-                else if (Mathf.Abs(fp.value) > 0.05f)
-                    fp.y += fp.value * balloonMoveSpeed * dt;
+                if (pilot.hitVisible) RefreshScore(pilot, false);
+                float keys = KeyboardInput(i);
+                float input = keys != 0f ? keys : pilot.phoneInput;
+                pilot.altitude = Mathf.Clamp(pilot.altitude + input * ClimbSpeed * dt, MinAltitude, MaxAltitude);
             }
 
-            float laneHeight = fp.lane.rect.height;
-            float halfRange = Mathf.Max(30f, laneHeight * 0.5f - 60f);
-            fp.y = Mathf.Clamp(fp.y, -halfRange, halfRange);
-            if (fp.balloon != null)
-            {
-                fp.balloon.anchoredPosition = new Vector2(fp.balloon.anchoredPosition.x, fp.y);
-                if (fp.balloonImage != null)
-                    fp.balloonImage.color = stunned
-                        ? new Color(1f, 0.5f, 0.5f, Mathf.PingPong(Time.time * 8f, 1f) * 0.6f + 0.4f)
-                        : Color.white;
-            }
-
-            MoveLaneItems(fp, dt);
+            SetPoint(pilot.rig, PilotX, pilot.altitude);
+            float rigSize = Mathf.Min(94f, pilot.course.rect.height * 0.47f);
+            pilot.rig.sizeDelta = new Vector2(rigSize * 0.92f, rigSize);
+            pilot.rig.localRotation = Quaternion.Euler(0f, 0f, Mathf.Sin(now * 3f + i) * 5f);
+            pilot.rigGroup.alpha = stunned ? 0.50f + Mathf.PingPong(now * 7f, 0.5f) : 1f;
+            MoveItems(pilot, speed * dt, now);
         }
     }
 
-    // ------------------------------------------------------------------
-    // Раунд
-    // ------------------------------------------------------------------
-
-    private void HandlePlayersChanged()
+    private static float KeyboardInput(int index)
     {
-        if (!roundStarted) TryStartRound();
+        Keyboard keys = Keyboard.current;
+        if (keys == null || index > 1) return 0f;
+        Key up = index == 0 ? Key.W : Key.UpArrow;
+        Key down = index == 0 ? Key.S : Key.DownArrow;
+        return (keys[up].isPressed ? 1f : 0f) - (keys[down].isPressed ? 1f : 0f);
     }
 
-    private void HandlePlayerJoined(string playerId, string playerName, string colorHex)
+    private void SpawnWave()
     {
-        if (!roundStarted) TryStartRound();
+        // Один и тот же маршрут для всех дорожек.
+        bool gift = lastSpawnWasCloud || Random.value < 0.62f;
+        lastSpawnWasCloud = !gift;
+        float altitude = SpawnAltitudes[Random.Range(0, SpawnAltitudes.Length)];
+        Sprite sprite = gift ? giftSprites[Random.Range(0, giftSprites.Length)] : cloudSprite;
+        foreach (Pilot pilot in pilots)
+            SpawnItem(pilot, gift, altitude, sprite, 1.045f);
     }
 
-    private void TryStartRound()
+    private void SpawnItem(Pilot pilot, bool gift, float altitude, Sprite sprite, float x)
     {
-        if (roundStarted || roundFinished) return;
-        if (GameManager.Instance.Players.Count >= minPlayers) StartRound();
-        else UpdateWaitingStatus();
+        RectTransform view = AddArt(pilot.course, gift ? "Gift" : "SnowCloud", sprite, Vector2.zero, Vector2.zero);
+        SetPoint(view, x, altitude);
+        pilot.items.Add(new FlightItem { view = view, x = x, altitude = altitude, gift = gift });
+        pilot.rig.SetAsLastSibling();
     }
 
-    private void UpdateWaitingStatus()
+    private void MoveItems(Pilot pilot, float distance, float now)
     {
-        if (statusText == null || roundStarted) return;
-        int count = GameManager.Instance.Players.Count;
-        statusText.text = "Ожидаем гномов: " + count + "/" + minPlayers;
-        if (startButton != null)
-            startButton.interactable = count >= minPlayers && !roundStarted && !roundFinished;
-    }
+        float width = pilot.course.rect.width;
+        float height = pilot.course.rect.height;
+        if (width <= 0f || height <= 0f) return;
 
-    public void StartRound()
-    {
-        if (roundStarted || roundFinished) return;
-
-        GameManager gameManager = GameManager.Instance;
-        if (gameManager.Players.Count < minPlayers)
+        for (int i = pilot.items.Count - 1; i >= 0; i--)
         {
-            UpdateWaitingStatus();
-            return;
-        }
-        if (fieldArea == null)
-        {
-            Debug.LogError("MiniGame3Manager: не назначена Field Area.", this);
-            return;
-        }
+            FlightItem item = pilot.items[i];
+            float previousX = item.x;
+            item.x -= distance;
+            SetPoint(item.view, item.x, item.altitude);
+            float size = Mathf.Min(item.gift ? 66f : 112f, height * (item.gift ? 0.29f : 0.39f));
+            item.view.sizeDelta = new Vector2(item.gift ? size : size * 1.14f, size);
 
-        roundStarted = true;
-        roundEndTime = Time.time + roundSeconds;
-        flyers.Clear();
-        flyersById.Clear();
-        itemsByLane.Clear();
-
-        if (rulesPanel != null) rulesPanel.SetActive(false);
-        if (startButton != null) startButton.interactable = false;
-        if (statusText != null) statusText.text = "Собирайте подарки и облетайте тучи!";
-        if (hintText != null) hintText.text = "Телефон: кнопки/наклон вверх-вниз. Доска: тяните шар или W/S, ↑/↓";
-
-        List<PlayerData> participants = new List<PlayerData>(gameManager.Players);
-        for (int i = 0; i < participants.Count; i++)
-        {
-            PlayerData player = participants[i];
-            gameManager.SetRoundScore(player.playerId, 3, 0);
-            FlyPlayer fp = BuildFlyPlayer(player, i, participants.Count);
-            flyers.Add(fp);
-            flyersById[player.playerId] = fp;
-            itemsByLane[player.playerId] = new List<FlyingItem>();
-        }
-
-        if (spawnRoutine != null) StopCoroutine(spawnRoutine);
-        spawnRoutine = StartCoroutine(SpawnLoop());
-    }
-
-    private FlyPlayer BuildFlyPlayer(PlayerData player, int index, int total)
-    {
-        FlyPlayer fp = new FlyPlayer();
-        fp.data = player;
-
-        float laneHeight = fieldArea.rect.height / total;
-
-        GameObject laneObject = new GameObject("Lane_" + player.name, typeof(RectTransform));
-        laneObject.transform.SetParent(fieldArea, false);
-        fp.lane = laneObject.GetComponent<RectTransform>();
-        fp.lane.anchorMin = new Vector2(0f, 1f);
-        fp.lane.anchorMax = new Vector2(1f, 1f);
-        fp.lane.pivot = new Vector2(0.5f, 1f);
-        fp.lane.sizeDelta = new Vector2(0f, laneHeight);
-        fp.lane.anchoredPosition = new Vector2(0f, -index * laneHeight);
-
-        Image laneBg = laneObject.AddComponent<Image>();
-        laneBg.color = index % 2 == 0 ? new Color(1f, 1f, 1f, 0.06f) : new Color(1f, 1f, 1f, 0.02f);
-        laneBg.raycastTarget = false;
-
-        GameObject balloonObject = new GameObject("Balloon", typeof(RectTransform));
-        balloonObject.transform.SetParent(laneObject.transform, false);
-        fp.balloon = balloonObject.GetComponent<RectTransform>();
-        fp.balloon.anchorMin = new Vector2(balloonXFraction, 0.5f);
-        fp.balloon.anchorMax = new Vector2(balloonXFraction, 0.5f);
-        fp.balloon.sizeDelta = new Vector2(120f, 120f);
-        fp.balloonImage = balloonObject.AddComponent<Image>();
-        fp.balloonImage.sprite = balloonSprite;
-        fp.balloonImage.preserveAspect = true;
-        fp.balloonImage.raycastTarget = false;
-        fp.y = 0f; // координата от центра полосы
-        fp.balloon.anchoredPosition = new Vector2(0f, fp.y);
-
-        GameObject nameObject = new GameObject("Name", typeof(RectTransform));
-        nameObject.transform.SetParent(laneObject.transform, false);
-        TextMeshProUGUI nameText = nameObject.AddComponent<TextMeshProUGUI>();
-        if (font != null) nameText.font = font;
-        nameText.text = player.name;
-        nameText.fontSize = 28f;
-        nameText.fontStyle = FontStyles.Bold;
-        nameText.color = player.GetColor();
-        nameText.alignment = TextAlignmentOptions.MidlineLeft;
-        RectTransform nameRect = nameObject.GetComponent<RectTransform>();
-        nameRect.anchorMin = new Vector2(0f, 0.5f);
-        nameRect.anchorMax = new Vector2(0f, 0.5f);
-        nameRect.pivot = new Vector2(0f, 0.5f);
-        nameRect.sizeDelta = new Vector2(240f, 40f);
-        nameRect.anchoredPosition = new Vector2(16f, 0f);
-
-        GameObject scoreObject = new GameObject("Score", typeof(RectTransform));
-        scoreObject.transform.SetParent(laneObject.transform, false);
-        fp.scoreLabel = scoreObject.AddComponent<TextMeshProUGUI>();
-        if (font != null) fp.scoreLabel.font = font;
-        fp.scoreLabel.text = "0";
-        fp.scoreLabel.fontSize = 32f;
-        fp.scoreLabel.fontStyle = FontStyles.Bold;
-        fp.scoreLabel.color = Color.white;
-        fp.scoreLabel.alignment = TextAlignmentOptions.MidlineRight;
-        RectTransform scoreRect = scoreObject.GetComponent<RectTransform>();
-        scoreRect.anchorMin = new Vector2(1f, 0.5f);
-        scoreRect.anchorMax = new Vector2(1f, 0.5f);
-        scoreRect.pivot = new Vector2(1f, 0.5f);
-        scoreRect.sizeDelta = new Vector2(160f, 40f);
-        scoreRect.anchoredPosition = new Vector2(-16f, 0f);
-
-        return fp;
-    }
-
-    // ------------------------------------------------------------------
-    // Ввод
-    // ------------------------------------------------------------------
-
-    private void OnPhoneFly(string playerId, float value)
-    {
-        FlyPlayer fp;
-        if (flyersById.TryGetValue(playerId, out fp))
-        {
-            fp.value = Mathf.Clamp(value, -1f, 1f);
-            fp.hasPointerTarget = false;
+            float contactX = (item.view.sizeDelta.x * 0.37f + pilot.rig.sizeDelta.x * 0.29f) / width;
+            float contactY = item.gift ? 0.15f : 0.18f;
+            bool touches = previousX >= PilotX - contactX && item.x <= PilotX + contactX
+                && Mathf.Abs(item.altitude - pilot.altitude) <= contactY;
+            if (touches) ApplyContact(pilot, item.gift, now);
+            if (!touches && item.x > -0.07f) continue;
+            Destroy(item.view.gameObject);
+            pilot.items.RemoveAt(i);
         }
     }
 
-    private void UpdateKeyboardInput()
+    private void ApplyContact(Pilot pilot, bool gift, float now)
     {
-        Keyboard keyboard = Keyboard.current;
-        if (keyboard == null || flyers.Count == 0) return;
-
-        float p0 = 0f, p1 = 0f;
-        if (keyboard[Key.W].isPressed) p0 += 1f;
-        if (keyboard[Key.S].isPressed) p0 -= 1f;
-        if (keyboard[Key.UpArrow].isPressed) p1 += 1f;
-        if (keyboard[Key.DownArrow].isPressed) p1 -= 1f;
-
-        ApplyLocalValue(0, p0);
-        ApplyLocalValue(1, p1);
-    }
-
-    private void ApplyLocalValue(int index, float value)
-    {
-        if (Mathf.Abs(value) < 0.01f || index >= flyers.Count) return;
-        flyers[index].value = value;
-        flyers[index].hasPointerTarget = false;
-    }
-
-    private void UpdatePointerInput()
-    {
-        Pointer pointer = Pointer.current;
-        if (pointer == null || !pointer.press.isPressed) return;
-
-        Vector2 screen = pointer.position.ReadValue();
-        foreach (FlyPlayer fp in flyers)
+        if (gift)
         {
-            Vector3 world = fp.lane.TransformPoint(fp.lane.rect.center);
-            bool inside = RectTransformUtility.RectangleContainsScreenPoint(fp.lane, screen, null);
-            if (!inside) continue;
-
-            Vector2 local;
-            if (RectTransformUtility.ScreenPointToLocalPointInRectangle(fp.lane, screen, null, out local))
-            {
-                fp.pointerTargetY = local.y;
-                fp.hasPointerTarget = true;
-            }
-            break;
-        }
-    }
-
-    // ------------------------------------------------------------------
-    // Предметы: подарки и тучи
-    // ------------------------------------------------------------------
-
-    private IEnumerator SpawnLoop()
-    {
-        yield return new WaitForSeconds(0.8f);
-        while (!roundFinished)
-        {
-            float progress = 1f - Mathf.Clamp01((roundEndTime - Time.time) / roundSeconds);
-            float interval = Mathf.Lerp(spawnIntervalStart, spawnIntervalEnd, progress);
-            yield return new WaitForSeconds(interval);
-            if (roundFinished) yield break;
-
-            foreach (FlyPlayer fp in flyers)
-            {
-                if (itemsByLane[fp.data.playerId].Count >= 6) continue;
-                SpawnItem(fp);
-            }
-        }
-    }
-
-    private void SpawnItem(FlyPlayer fp)
-    {
-        bool isGift = Random.value < giftChance;
-        float halfRange = Mathf.Max(40f, fp.lane.rect.height * 0.5f - 40f);
-        float y = Random.Range(-halfRange, halfRange);
-        SpawnItemAt(fp, isGift, y);
-    }
-
-    /// <summary>Тестовый хук: создать предмет на заданной высоте полосы (от центра).</summary>
-    public void SpawnItemForTest(string playerId, bool isGift, float y)
-    {
-        FlyPlayer fp;
-        if (!flyersById.TryGetValue(playerId, out fp)) return;
-
-        SpawnItemAt(fp, isGift, y);
-
-        // Ставим предмет прямо перед шаром, чтобы он столкнулся в ближайшие кадры
-        List<FlyingItem> items = itemsByLane[playerId];
-        FlyingItem item = items[items.Count - 1];
-        float balloonX = fp.lane.rect.width * balloonXFraction;
-        item.rect.anchoredPosition = new Vector2(balloonX - fp.lane.rect.width + 40f, y);
-    }
-
-    public float GetBalloonHeight(string playerId)
-    {
-        FlyPlayer fp;
-        return flyersById.TryGetValue(playerId, out fp) ? fp.y : -1f;
-    }
-
-    private void SpawnItemAt(FlyPlayer fp, bool isGift, float y)
-    {
-        float laneHeight = fp.lane.rect.height;
-
-        GameObject itemObject = new GameObject(isGift ? "Gift" : "Cloud", typeof(RectTransform));
-        itemObject.transform.SetParent(fp.lane, false);
-        RectTransform rect = itemObject.GetComponent<RectTransform>();
-        rect.anchorMin = new Vector2(1f, 0.5f);
-        rect.anchorMax = new Vector2(1f, 0.5f);
-        rect.sizeDelta = isGift ? new Vector2(90f, 90f) : new Vector2(150f, 110f);
-        rect.anchoredPosition = new Vector2(60f, y);
-
-
-        Image image = itemObject.AddComponent<Image>();
-        if (isGift)
-        {
-            if (giftSprites != null && giftSprites.Length > 0)
-                image.sprite = giftSprites[Random.Range(0, giftSprites.Length)];
+            pilot.gifts++;
+            pilot.score += giftPoints;
         }
         else
         {
-            image.sprite = cloudSprite;
-            image.color = new Color(0.75f, 0.8f, 0.95f, 0.95f);
+            pilot.score = Mathf.Max(0, pilot.score - cloudPenalty);
+            pilot.stunnedUntil = now + stunSeconds;
         }
-        image.preserveAspect = true;
-        image.raycastTarget = false;
-
-        itemsByLane[fp.data.playerId].Add(new FlyingItem { rect = rect, isGift = isGift, y = y });
+        RefreshScore(pilot, now < pilot.stunnedUntil);
     }
 
-    private void MoveLaneItems(FlyPlayer fp, float dt)
+    private void RefreshScore(Pilot pilot, bool hitCloud)
     {
-        List<FlyingItem> items = itemsByLane[fp.data.playerId];
-        float laneWidth = fp.lane.rect.width;
-        float balloonX = laneWidth * balloonXFraction;
-
-        for (int i = items.Count - 1; i >= 0; i--)
-        {
-            FlyingItem item = items[i];
-            if (item.rect == null) { items.RemoveAt(i); continue; }
-
-            Vector2 pos = item.rect.anchoredPosition;
-            pos.x -= currentItemSpeed * dt;
-            item.rect.anchoredPosition = pos;
-
-            // Предметы привязаны к правому краю полосы: мировая X центра = laneWidth + pos.x
-            float itemX = laneWidth + pos.x;
-            if (Mathf.Abs(itemX - balloonX) < 70f && Mathf.Abs(item.y - fp.y) < 65f)
-            {
-                if (item.isGift) CollectGift(fp);
-                else HitCloud(fp);
-                Destroy(item.rect.gameObject);
-                items.RemoveAt(i);
-                continue;
-            }
-
-            if (pos.x < -laneWidth)
-            {
-                Destroy(item.rect.gameObject);
-                items.RemoveAt(i);
-            }
-        }
+        pilot.hitVisible = hitCloud;
+        pilot.scoreText.text = hitCloud ? $"{pilot.score} очк. · туча" : $"{pilot.score} очк. · {pilot.gifts} шт.";
+        pilot.scoreText.color = hitCloud ? new Color(1f, 0.60f, 0.57f) : new Color(1f, 0.85f, 0.49f);
     }
 
-    private void CollectGift(FlyPlayer fp)
+    private void ShowTime(int seconds)
     {
-        fp.gifts++;
-        fp.score += giftPoints;
-        ApplyScore(fp);
+        if (displayedSecond == seconds) return;
+        displayedSecond = seconds;
+        timerText.text = $"{seconds / 60}:{seconds % 60:00}";
     }
-
-    private void HitCloud(FlyPlayer fp)
-    {
-        fp.score = Mathf.Max(0, fp.score - cloudPenalty);
-        fp.stunUntil = Time.time + stunSeconds;
-        ApplyScore(fp);
-    }
-
-    private void ApplyScore(FlyPlayer fp)
-    {
-        if (fp.scoreLabel != null) fp.scoreLabel.text = fp.score.ToString();
-        GameManager.Instance.SetRoundScore(fp.data.playerId, 3, fp.score);
-    }
-
-    // ------------------------------------------------------------------
-    // Итоги
-    // ------------------------------------------------------------------
 
     private void FinishRound()
     {
-        if (roundFinished) return;
-        roundFinished = true;
+        playing = false;
+        finished = true;
+        foreach (Pilot pilot in pilots)
+            GameManager.Instance.SetRoundScore(pilot.player.playerId, 3, pilot.score);
 
-        if (spawnRoutine != null) StopCoroutine(spawnRoutine);
+        network.SendModeToPhones("waiting");
+        hudRoot.SetActive(false);
+        roundLeaderboard.Show(3);
+    }
 
-        foreach (FlyPlayer fp in flyers)
-            GameManager.Instance.SetRoundScore(fp.data.playerId, 3, fp.score);
+    private static RectTransform CreateRect(Transform parent, string name, Vector2 min, Vector2 max)
+    {
+        var rect = new GameObject(name, typeof(RectTransform)).GetComponent<RectTransform>();
+        rect.SetParent(parent, false);
+        rect.anchorMin = min;
+        rect.anchorMax = max;
+        rect.offsetMin = Vector2.zero;
+        rect.offsetMax = Vector2.zero;
+        return rect;
+    }
 
-        if (startButton != null) startButton.interactable = false;
-        if (statusText != null) statusText.text = "Приземление! Смотрите таблицу лидеров.";
+    private static void SetPoint(RectTransform rect, float x, float y)
+    {
+        rect.anchorMin = rect.anchorMax = new Vector2(x, y);
+        rect.anchoredPosition = Vector2.zero;
+    }
 
-        if (roundLeaderboard != null) roundLeaderboard.Show(3);
-        else Debug.LogError("MiniGame3Manager: не назначен RoundLeaderboardUI.", this);
+    private static RectTransform AddArt(Transform parent, string name, Sprite sprite, Vector2 min, Vector2 max)
+    {
+        RectTransform rect = CreateRect(parent, name, min, max);
+        Image image = rect.gameObject.AddComponent<Image>();
+        image.sprite = sprite;
+        image.preserveAspect = true;
+        image.raycastTarget = false;
+        return rect;
+    }
+
+    private TMP_Text CreateText(Transform parent, string name, float size, Vector2 min, Vector2 max)
+    {
+        RectTransform rect = CreateRect(parent, name, min, max);
+        var text = rect.gameObject.AddComponent<TextMeshProUGUI>();
+        text.font = font;
+        text.alignment = TextAlignmentOptions.MidlineLeft;
+        text.fontSize = size;
+        text.fontSizeMin = 10f;
+        text.fontSizeMax = size;
+        text.enableAutoSizing = true;
+        text.textWrappingMode = TextWrappingModes.NoWrap;
+        text.overflowMode = TextOverflowModes.Truncate;
+        text.raycastTarget = false;
+        return text;
     }
 }

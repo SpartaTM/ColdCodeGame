@@ -13,6 +13,8 @@ public class CutscenePlayer : MonoBehaviour
         public string text;
 
         public Sprite illustration;
+        public Sprite leftActor;
+        public Sprite rightActor;
     }
 
     [Header("Slides")]
@@ -23,12 +25,17 @@ public class CutscenePlayer : MonoBehaviour
     [SerializeField] private CanvasGroup textGroup;
     [SerializeField] private Image illustration;
     [SerializeField] private CanvasGroup illustrationGroup;
+    [SerializeField] private AspectRatioFitter illustrationAspect;
+    [SerializeField] private Image leftActor;
+    [SerializeField] private Image rightActor;
     [SerializeField] private Button skipButton;
 
     [Header("Transitions")]
     [SerializeField] private string nextSceneName;
-    [SerializeField, Min(1f)] private float charactersPerSecond = 35f;
-    [SerializeField, Min(0f)] private float autoAdvanceDelay = 1.5f;
+    [SerializeField] private GameObject storyRoot;
+    [SerializeField] private GameObject completionPanel;
+    [SerializeField, Min(1f)] private float charactersPerSecond = 48f;
+    [SerializeField, Min(0f)] private float autoAdvanceDelay = 2.4f;
     [SerializeField, Min(0f)] private float fadeDuration = 0.35f;
 
     private bool isLoadingScene;
@@ -49,6 +56,9 @@ public class CutscenePlayer : MonoBehaviour
 
     private void Start()
     {
+        if (NetworkManager.HasInstance)
+            NetworkManager.Instance.SendModeToPhones("waiting");
+
         if (slides == null || slides.Length == 0)
         {
             Debug.LogError("CutscenePlayer: the slide list is empty.", this);
@@ -71,7 +81,9 @@ public class CutscenePlayer : MonoBehaviour
             if (isLoadingScene)
                 yield break;
 
-            yield return ShowIllustration(slides[i].illustration, i > 0);
+            if (textGroup != null)
+                textGroup.alpha = 0f;
+            yield return ShowIllustration(slides[i], i > 0);
 
             slideText.text = slides[i].text ?? string.Empty;
             slideText.maxVisibleCharacters = 0;
@@ -79,7 +91,6 @@ public class CutscenePlayer : MonoBehaviour
 
             if (textGroup != null)
             {
-                textGroup.alpha = 0f;
                 yield return FadeGroup(textGroup, 0f, 1f);
             }
 
@@ -92,7 +103,7 @@ public class CutscenePlayer : MonoBehaviour
         LoadNextScene();
     }
 
-    private IEnumerator ShowIllustration(Sprite sprite, bool fadeOutPrevious)
+    private IEnumerator ShowIllustration(CutsceneSlide slide, bool fadeOutPrevious)
     {
         if (illustration == null)
             yield break;
@@ -100,30 +111,48 @@ public class CutscenePlayer : MonoBehaviour
         if (fadeOutPrevious && illustrationGroup != null && illustration.enabled)
             yield return FadeGroup(illustrationGroup, illustrationGroup.alpha, 0f);
 
-        illustration.sprite = sprite;
-        illustration.enabled = sprite != null;
+        illustration.sprite = slide.illustration;
+        illustration.enabled = slide.illustration != null;
+        if (illustration.enabled && illustrationAspect != null)
+        {
+            Rect rect = slide.illustration.rect;
+            illustrationAspect.aspectRatio = rect.width / rect.height;
+        }
+
+        SetActor(leftActor, slide.leftActor, slide.rightActor != null ? 0.30f : 0.5f);
+        SetActor(rightActor, slide.rightActor, slide.leftActor != null ? 0.70f : 0.5f);
 
         if (illustrationGroup != null)
         {
             illustrationGroup.alpha = 0f;
 
-            if (sprite != null)
-                yield return FadeGroup(illustrationGroup, 0f, 1f);
+            yield return FadeGroup(illustrationGroup, 0f, 1f);
         }
+    }
+
+    private static void SetActor(Image image, Sprite sprite, float anchorX)
+    {
+        if (image == null) return;
+        image.sprite = sprite;
+        image.enabled = sprite != null;
+        RectTransform rect = image.rectTransform;
+        rect.anchorMin = new Vector2(anchorX, rect.anchorMin.y);
+        rect.anchorMax = new Vector2(anchorX, rect.anchorMax.y);
+        rect.anchoredPosition = Vector2.zero;
     }
 
     private IEnumerator TypeText()
     {
         int characterCount = slideText.textInfo.characterCount;
-        float delay = 1f / Mathf.Max(1f, charactersPerSecond);
-
-        for (int i = 1; i <= characterCount; i++)
+        float visible = 0f;
+        while (visible < characterCount)
         {
             if (isLoadingScene)
                 yield break;
 
-            slideText.maxVisibleCharacters = i;
-            yield return new WaitForSecondsRealtime(delay);
+            visible += Mathf.Max(1f, charactersPerSecond) * Time.unscaledDeltaTime;
+            slideText.maxVisibleCharacters = Mathf.Min(characterCount, Mathf.FloorToInt(visible));
+            yield return null;
         }
 
         slideText.maxVisibleCharacters = characterCount;
@@ -165,6 +194,15 @@ public class CutscenePlayer : MonoBehaviour
     {
         if (isLoadingScene)
             return;
+
+        if (completionPanel != null)
+        {
+            isLoadingScene = true;
+            StopAllCoroutines();
+            if (storyRoot != null) storyRoot.SetActive(false);
+            completionPanel.SetActive(true);
+            return;
+        }
 
         if (string.IsNullOrWhiteSpace(nextSceneName))
         {

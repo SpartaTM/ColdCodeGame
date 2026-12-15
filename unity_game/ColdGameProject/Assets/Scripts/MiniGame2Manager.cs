@@ -1,620 +1,356 @@
-using System.Collections;
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
-/// <summary>
-/// Мини-игра 2 «Замри, ёлочная игрушка!» (MiniGame2Scene).
-/// Гномы карабкаются по ёлке (кнопка «Лезть» на телефоне), но должны замереть,
-/// когда в комнату заходит мама или Тимми и смотрит на ёлку.
-/// Не замер = превратился в ёлочную игрушку: выбывает, но очки за высоту остаются.
-/// Игрушки-призраки могут «пакостить» живым гномам (кнопка становится фиолетовой).
-/// Рейтинг: очки за высоту + бонус за порядок прибытия к окну + за пакости.
-/// </summary>
 public class MiniGame2Manager : MonoBehaviour
 {
-    [Header("Игроки")]
-    public int minPlayers = 2;
-    public float maxRoundSeconds = 120f;
-    public float climbStep = 0.02f;        // доля высоты ёлки за одно нажатие
-    public float tapCooldown = 0.12f;      // минимальный интервал между нажатиями
-    public Sprite[] gnomeSprites;          // спрайты гномов по кругу
-    public TMP_FontAsset font;
+    private enum EyePhase { Green, Warning, Red }
 
-    [Header("Трасса")]
-    public RectTransform trackArea;       // область ёлки, по которой лезут гномы
-    public float tokenSpacing = 90f;       // расстояние между колонками гномов
-    public TMP_Text windowLabel;           // подпись у окна наверху
-
-    [Header("Стража (мама / Тимми)")]
-    public GameObject watcherPanel;
-    public Image watcherImage;
-    public Sprite momSprite;
-    public Sprite timmiSprite;
-    public TMP_Text watcherText;
-    public Image warningBar;              // заполняемая полоска «Тс-с-с!»
-
-    [Header("HUD")]
-    public TMP_Text timerText;
-    public TMP_Text statusText;
-    public TMP_Text hintText;
-    public GameObject rulesPanel;
-    public Button startButton;
-    public RectTransform scoreboardContainer;
-    public RoundLeaderboardUI roundLeaderboard;
-
-    [Header("Настройки стражи")]
-    public float pauseBeforeWatchMin = 3.5f;
-    public float pauseBeforeWatchMax = 6f;
-    public float warningSeconds = 2f;
-    public float gazeSeconds = 2.6f;
-
-    private class ClimbPlayer
+    [System.Serializable]
+    private struct ClimberArt
     {
-        public PlayerData data;
-        public RectTransform token;
-        public Image body;
-        public Image badge;
-        public TMP_Text label;
-        public float height;          // 0..1
-        public int heightScore;       // очки за высоту (сохраняются всегда)
-        public int bonusScore;        // бонус за порядок прибытия
-        public int sabotageScore;     // бонусы за «пакости» призрака
-        public int arrivalPlace;      // 0 = ещё не пришёл
-        public bool isToy;
-        public float lastTapTime;
-        public float blockedUntil;    // отвлечён «пакостью»
-        public float nextSabotageTime;
-
-        public int Score { get { return heightScore + bonusScore + sabotageScore; } }
+        public Sprite body;
+        public Sprite boot;
     }
 
-    private readonly List<ClimbPlayer> climbers = new List<ClimbPlayer>();
-    private readonly Dictionary<string, ClimbPlayer> climbersById = new Dictionary<string, ClimbPlayer>();
-    private readonly List<GameObject> scoreRows = new List<GameObject>();
+    [Header("Трасса")]
+    [SerializeField] private Camera trackCamera;
+    [SerializeField] private Transform climbersRoot;
+    [SerializeField] private Transform startPoint;
+    [SerializeField] private Transform windowPoint;
+    [SerializeField] private float cameraTopY = 42.2f;
+    [SerializeField] private float laneWidth = 6.6f;
+    [SerializeField] private float windowWidth = 2.85f;
 
-    private NetworkManager networkManager;
-    private Coroutine watchRoutine;
-    private bool roundStarted;
-    private bool roundFinished;
-    private bool gazeActive;
-    private float roundEndTime;
-    private int nextArrivalPlace = 1;
-    private bool sabotageAppliedThisGaze;
+    [Header("Гномы и игрушка")]
+    [SerializeField] private ClimberArt blue;
+    [SerializeField] private ClimberArt green;
+    [SerializeField] private ClimberArt pink;
+    [SerializeField] private ClimberArt red;
+    [SerializeField] private ClimberArt yellow;
+    [SerializeField] private Sprite ornamentSprite;
+    [SerializeField] private Material spriteMaterial;
 
-    private static readonly Color NormalColor = Color.white;
-    private static readonly Color ToyColor = new Color(0.62f, 0.84f, 1f, 1f);
-    private static readonly Color SabotageColor = new Color(0.85f, 0.45f, 1f, 1f);
+    [Header("Фазы глаза")]
+    [SerializeField] private Image eyeImage;
+    [SerializeField] private Sprite closedEye;
+    [SerializeField] private Sprite warningEye;
+    [SerializeField] private Sprite openEye;
+    [SerializeField] private TMP_Text phaseText;
+    [SerializeField] private Vector2 greenDuration = new Vector2(3.8f, 5.6f);
+    [SerializeField] private float warningDuration = 1.6f;
+    [SerializeField] private float redDuration = 2.4f;
 
-    /// <summary>Тестовый хук: немедленно начать взгляд, не дожидаясь паузы.</summary>
-    [HideInInspector] public bool debugForceGaze;
+    [Header("Раунд")]
+    [SerializeField] private int minPlayers = 2;
+    [SerializeField] private float roundDuration = 90f;
+    [SerializeField] private float climbStep = 0.023f;
+    [SerializeField] private float tapInterval = 0.16f;
+    [SerializeField] private TMP_Text timerText;
+    [SerializeField] private TMP_Text statusText;
+    [SerializeField] private TMP_Text standingsText;
+    [SerializeField] private GameObject hudRoot;
+    [SerializeField] private RoundLeaderboardUI roundLeaderboard;
 
-    public bool GazeActive { get { return gazeActive; } }
+    private sealed class Climber
+    {
+        public PlayerData player;
+        public Transform root;
+        public Transform pose;
+        public SpriteRenderer body;
+        public SpriteRenderer boot;
+        public SpriteRenderer ornament;
+        public float lane;
+        public float width;
+        public float height;
+        public float visualHeight;
+        public float nextTap;
+        public float cycle;
+        public int place;
+        public bool isToy;
+
+        public bool Resolved => isToy || place > 0;
+    }
+
+    private readonly List<Climber> climbers = new List<Climber>();
+    private readonly Dictionary<string, Climber> byId = new Dictionary<string, Climber>();
+    private NetworkManager network;
+    private EyePhase phase;
+    private bool ready;
+    private bool playing;
+    private bool finished;
+    private float phaseEnd;
+    private float roundEnd;
+    private float cameraStartY;
+    private float cameraVelocity;
+    private int arrivals;
+    private int resolvedCount;
+    private int lastSecond = -1;
 
     private void OnEnable()
     {
-        GameManager.EnsureExists().OnPlayersChanged += HandlePlayersChanged;
-        networkManager = NetworkManager.EnsureExists();
-        networkManager.OnClimb += OnPhoneClimb;
-        networkManager.OnSabotage += OnPhoneSabotage;
-        networkManager.OnPlayerJoined += HandlePlayerJoined;
-
-        if (startButton != null)
-            startButton.onClick.AddListener(StartRound);
+        GameManager.EnsureExists().OnPlayersChanged += TryStart;
+        network = NetworkManager.EnsureExists();
+        network.OnClimb += OnClimb;
     }
 
     private void OnDisable()
     {
-        if (GameManager.HasInstance)
-            GameManager.Instance.OnPlayersChanged -= HandlePlayersChanged;
-
-        if (networkManager != null)
-        {
-            networkManager.OnClimb -= OnPhoneClimb;
-            networkManager.OnSabotage -= OnPhoneSabotage;
-            networkManager.OnPlayerJoined -= HandlePlayerJoined;
-        }
-
-        if (startButton != null)
-            startButton.onClick.RemoveListener(StartRound);
+        if (GameManager.HasInstance) GameManager.Instance.OnPlayersChanged -= TryStart;
+        if (network != null) network.OnClimb -= OnClimb;
     }
 
     private void Start()
     {
-        if (watcherPanel != null) watcherPanel.SetActive(false);
-        if (roundLeaderboard != null) roundLeaderboard.Hide();
-        if (rulesPanel != null) rulesPanel.SetActive(true);
-        if (windowLabel != null) windowLabel.text = "Окно наверх!";
+        cameraStartY = trackCamera.transform.position.y;
+        roundLeaderboard.Hide();
+        ShowPhase(EyePhase.Green, 0f);
+        network.SendModeToPhones("game2");
+        ready = true;
+        TryStart();
+    }
 
-        NetworkManager.Instance.SendModeToPhones("game2");
-        UpdateWaitingStatus();
-        TryStartRound();
+    private void TryStart()
+    {
+        if (!ready || playing || finished) return;
+        var players = GameManager.Instance.Players;
+        if (players.Count < minPlayers)
+        {
+            statusText.text = $"Ожидаем гномов: {players.Count}/{minPlayers}";
+            return;
+        }
+
+        for (int i = 0; i < players.Count; i++)
+            AddClimber(players[i], i, players.Count);
+
+        playing = true;
+        roundEnd = Time.unscaledTime + roundDuration;
+        statusText.text = "Доберитесь по ветвям до окна!";
+        ShowPhase(EyePhase.Green, Time.unscaledTime);
+        RefreshStandings();
+    }
+
+    private void AddClimber(PlayerData player, int index, int count)
+    {
+        var root = new GameObject("Climber_" + player.playerId).transform;
+        root.SetParent(climbersRoot, false);
+        var pose = new GameObject("ClimbPose").transform;
+        pose.SetParent(root, false);
+        ClimberArt art = GetArt(player.GetColor());
+        var climber = new Climber
+        {
+            player = player,
+            root = root,
+            pose = pose,
+            body = MakeRenderer(pose, "Body", art.body, 12),
+            boot = MakeRenderer(pose, "Boot", art.boot, 13),
+            ornament = MakeRenderer(root, "Ornament", ornamentSprite, 14),
+            lane = ((index + 0.5f) / count) - 0.5f,
+            width = Mathf.Min(1.02f, laneWidth / count * 0.8f)
+        };
+        climber.ornament.color = player.GetColor();
+        climber.ornament.transform.localScale = Vector3.one * 0.55f;
+        climber.ornament.enabled = false;
+        climbers.Add(climber);
+        byId.Add(player.playerId, climber);
+        GameManager.Instance.SetTurnedIntoToy(player.playerId, false);
+        PlaceClimber(climber);
+    }
+
+    private SpriteRenderer MakeRenderer(Transform parent, string name, Sprite sprite, int order)
+    {
+        var renderer = new GameObject(name).AddComponent<SpriteRenderer>();
+        renderer.transform.SetParent(parent, false);
+        renderer.sprite = sprite;
+        renderer.sharedMaterial = spriteMaterial;
+        renderer.sortingOrder = order;
+        return renderer;
+    }
+
+    private ClimberArt GetArt(Color color)
+    {
+        Color.RGBToHSV(color, out float hue, out float saturation, out _);
+        if (saturation < 0.1f) return blue;
+        float degrees = hue * 360f;
+        if (degrees < 25f || degrees >= 350f) return red;
+        if (degrees < 75f) return yellow;
+        if (degrees < 165f) return green;
+        return degrees >= 260f ? pink : blue;
     }
 
     private void Update()
     {
-        if (!roundStarted || roundFinished)
-            return;
-
-        if (Time.time >= roundEndTime)
+        if (!playing) return;
+        float now = Time.unscaledTime;
+        if (now >= roundEnd)
         {
             FinishRound();
             return;
         }
 
-        if (timerText != null)
+        AdvancePhase(now);
+        int seconds = Mathf.CeilToInt(roundEnd - now);
+        if (seconds != lastSecond)
         {
-            float left = Mathf.Max(0f, roundEndTime - Time.time);
-            timerText.text = Mathf.FloorToInt(left / 60f) + ":" + Mathf.FloorToInt(left % 60f).ToString("00");
+            lastSecond = seconds;
+            timerText.text = $"{seconds / 60}:{seconds % 60:00}";
         }
 
-        // Локальная клавиатура: цифры 1-8 = «лезть» для гнома по порядку
         Keyboard keyboard = Keyboard.current;
         if (keyboard != null)
         {
-            for (int i = 0; i < climbers.Count && i < 8; i++)
-            {
-                Key key = Key.Digit1 + i;
-                if (keyboard[key].wasPressedThisFrame)
-                    TryClimb(climbers[i], false);
-            }
+            for (int i = 0; i < climbers.Count && i < 8 && playing; i++)
+                if (keyboard[Key.Digit1 + i].isPressed)
+                    TryClimb(climbers[i], now);
+        }
+    }
+
+    private void LateUpdate()
+    {
+        if (climbers.Count == 0) return;
+
+        float leaderY = startPoint.position.y;
+        foreach (Climber climber in climbers)
+        {
+            climber.visualHeight = Mathf.MoveTowards(climber.visualHeight, climber.height, 0.24f * Time.unscaledDeltaTime);
+            PlaceClimber(climber);
+            leaderY = Mathf.Max(leaderY, climber.root.position.y);
         }
 
-        RefreshSabotageVisuals();
+        Vector3 position = trackCamera.transform.position;
+        position.y = Mathf.SmoothDamp(position.y, Mathf.Clamp(leaderY + 1.8f, cameraStartY, cameraTopY),
+            ref cameraVelocity, 0.4f, Mathf.Infinity, Time.unscaledDeltaTime);
+        trackCamera.transform.position = position;
     }
 
-    // ------------------------------------------------------------------
-    // Раунд
-    // ------------------------------------------------------------------
-
-    private void HandlePlayersChanged()
+    private void PlaceClimber(Climber climber)
     {
-        if (!roundStarted) TryStartRound();
-        else UpdateWaitingStatus();
-    }
+        float height = climber.visualHeight;
+        float approach = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.7f, 1f, height));
+        Vector3 position = Vector3.Lerp(startPoint.position, windowPoint.position, height);
+        position.x = Mathf.Lerp(startPoint.position.x, windowPoint.position.x, approach)
+            + climber.lane * Mathf.Lerp(laneWidth, windowWidth, approach);
+        climber.root.position = position;
 
-    private void HandlePlayerJoined(string playerId, string playerName, string colorHex)
-    {
-        if (!roundStarted) TryStartRound();
-    }
-
-    private void TryStartRound()
-    {
-        if (roundStarted || roundFinished) return;
-        if (GameManager.Instance.Players.Count >= minPlayers) StartRound();
-        else UpdateWaitingStatus();
-    }
-
-    private void UpdateWaitingStatus()
-    {
-        if (statusText == null || roundStarted) return;
-        int count = GameManager.Instance.Players.Count;
-        statusText.text = "Ожидаем гномов: " + count + "/" + minPlayers;
-        if (hintText != null && !roundStarted)
-            hintText.text = "Подключитесь с телефона по QR-коду в лобби";
-        if (startButton != null)
-            startButton.interactable = count >= minPlayers && !roundStarted && !roundFinished;
-    }
-
-    public void StartRound()
-    {
-        if (roundStarted || roundFinished) return;
-
-        GameManager gameManager = GameManager.Instance;
-        if (gameManager.Players.Count < minPlayers)
+        if (climber.isToy)
         {
-            UpdateWaitingStatus();
-            return;
-        }
-        if (trackArea == null)
-        {
-            Debug.LogError("MiniGame2Manager: не назначена Track Area.", this);
+            float ornamentWidth = Mathf.Min(0.7f, Mathf.Lerp(laneWidth, windowWidth, approach) / climbers.Count * 0.8f);
+            climber.ornament.transform.localScale = Vector3.one * (ornamentWidth / ornamentSprite.bounds.size.x);
             return;
         }
 
-        roundStarted = true;
-        roundEndTime = Time.time + maxRoundSeconds;
-        nextArrivalPlace = 1;
-        climbers.Clear();
-        climbersById.Clear();
+        float width = Mathf.Lerp(climber.width, climber.width * windowWidth / laneWidth, approach);
+        climber.pose.localScale = Vector3.one * (width / climber.body.sprite.bounds.size.x);
+        bool moving = height < climber.height;
+        climber.cycle += moving ? Time.unscaledDeltaTime * 28f : 0f;
+        float wave = moving ? Mathf.Sin(climber.cycle) : 0f;
+        climber.pose.localRotation = Quaternion.Euler(0f, 0f, wave * 7f);
+        climber.pose.localPosition = Vector3.up * (Mathf.Abs(wave) * 0.06f);
+        climber.boot.transform.localPosition = new Vector3(wave * 0.18f, -wave * 0.24f, 0f);
+    }
 
-        if (rulesPanel != null) rulesPanel.SetActive(false);
-        if (startButton != null) startButton.interactable = false;
-        if (statusText != null) statusText.text = "Лезьте к окну и замирайте, когда на вас смотрят!";
-        if (hintText != null) hintText.text = "Цифры 1-8 на клавиатуре или нажатие на гнома — «лезть» (для доски без телефонов)";
+    private void AdvancePhase(float now)
+    {
+        if (now < phaseEnd) return;
+        ShowPhase(phase == EyePhase.Green ? EyePhase.Warning : phase == EyePhase.Warning ? EyePhase.Red : EyePhase.Green, now);
+    }
 
-        List<PlayerData> participants = new List<PlayerData>(gameManager.Players);
-        float center = (participants.Count - 1) * 0.5f;
-
-        for (int i = 0; i < participants.Count; i++)
+    private void ShowPhase(EyePhase next, float now)
+    {
+        phase = next;
+        switch (next)
         {
-            PlayerData player = participants[i];
-            gameManager.SetRoundScore(player.playerId, 2, 0);
-            gameManager.SetTurnedIntoToy(player.playerId, false);
-            climbers.Add(BuildClimbPlayer(player, i - center));
-            climbersById[player.playerId] = climbers[climbers.Count - 1];
+            case EyePhase.Warning:
+                phaseEnd = now + warningDuration;
+                eyeImage.sprite = warningEye;
+                phaseText.text = "Тс-с-с!\nОтпустите кнопку";
+                phaseText.color = new Color(1f, 0.8f, 0.34f);
+                break;
+            case EyePhase.Red:
+                phaseEnd = now + redDuration;
+                eyeImage.sprite = openEye;
+                phaseText.text = "Замри!";
+                phaseText.color = new Color(1f, 0.45f, 0.46f);
+                break;
+            default:
+                phaseEnd = now + Random.Range(greenDuration.x, greenDuration.y);
+                eyeImage.sprite = closedEye;
+                phaseText.text = "Можно лезть!";
+                phaseText.color = new Color(0.64f, 1f, 0.73f);
+                break;
         }
-
-        RebuildScoreboard();
-
-        if (watchRoutine != null) StopCoroutine(watchRoutine);
-        watchRoutine = StartCoroutine(WatchLoop());
     }
 
-    private ClimbPlayer BuildClimbPlayer(PlayerData player, float columnOffset)
+    private void OnClimb(string id)
     {
-        ClimbPlayer cp = new ClimbPlayer();
-        cp.data = player;
-
-        GameObject tokenObject = new GameObject("Gnome_" + player.name, typeof(RectTransform));
-        tokenObject.transform.SetParent(trackArea, false);
-        cp.token = tokenObject.GetComponent<RectTransform>();
-        cp.token.anchorMin = new Vector2(0.5f, 0f);
-        cp.token.anchorMax = new Vector2(0.5f, 0f);
-        cp.token.pivot = new Vector2(0.5f, 0f);
-        cp.token.sizeDelta = new Vector2(110f, 110f);
-        cp.token.anchoredPosition = new Vector2(columnOffset * tokenSpacing, 0f);
-
-        GameObject badgeObject = new GameObject("Badge", typeof(RectTransform));
-        badgeObject.transform.SetParent(tokenObject.transform, false);
-        cp.badge = badgeObject.AddComponent<Image>();
-        cp.badge.color = player.GetColor();
-        RectTransform badgeRect = badgeObject.GetComponent<RectTransform>();
-        badgeRect.anchorMin = Vector2.zero;
-        badgeRect.anchorMax = Vector2.one;
-        badgeRect.offsetMin = Vector2.zero;
-        badgeRect.offsetMax = Vector2.zero;
-
-        GameObject bodyObject = new GameObject("Body", typeof(RectTransform));
-        bodyObject.transform.SetParent(tokenObject.transform, false);
-        cp.body = bodyObject.AddComponent<Image>();
-        if (gnomeSprites != null && gnomeSprites.Length > 0)
-            cp.body.sprite = gnomeSprites[climbers.Count % gnomeSprites.Length];
-        cp.body.preserveAspect = true;
-        RectTransform bodyRect = bodyObject.GetComponent<RectTransform>();
-        bodyRect.anchorMin = new Vector2(0.12f, 0.12f);
-        bodyRect.anchorMax = new Vector2(0.88f, 0.88f);
-        bodyRect.offsetMin = Vector2.zero;
-        bodyRect.offsetMax = Vector2.zero;
-
-        GameObject labelObject = new GameObject("Name", typeof(RectTransform));
-        labelObject.transform.SetParent(tokenObject.transform, false);
-        cp.label = labelObject.AddComponent<TextMeshProUGUI>();
-        if (font != null) cp.label.font = font;
-        cp.label.text = player.name;
-        cp.label.fontSize = 30f;
-        cp.label.fontStyle = FontStyles.Bold;
-        cp.label.color = Color.white;
-        cp.label.alignment = TextAlignmentOptions.Center;
-        RectTransform labelRect = labelObject.GetComponent<RectTransform>();
-        labelRect.anchorMin = new Vector2(-0.6f, 1f);
-        labelRect.anchorMax = new Vector2(1.6f, 1.6f);
-        labelRect.offsetMin = Vector2.zero;
-        labelRect.offsetMax = Vector2.zero;
-
-        // Нажатие на гнома на доске = «лезть»
-        Image hitArea = tokenObject.AddComponent<Image>();
-        hitArea.color = new Color(1f, 1f, 1f, 0f);
-        Button button = tokenObject.AddComponent<Button>();
-        button.targetGraphic = hitArea;
-        button.transition = Selectable.Transition.None;
-        button.onClick.AddListener(delegate { TryClimb(cp, false); });
-
-        return cp;
+        if (byId.TryGetValue(id, out Climber climber))
+            TryClimb(climber, Time.unscaledTime);
     }
 
-    // ------------------------------------------------------------------
-    // Ввод
-    // ------------------------------------------------------------------
-
-    private void OnPhoneClimb(string playerId) { HandleClimbById(playerId, false); }
-    private void OnPhoneSabotage(string playerId) { HandleSabotageById(playerId); }
-
-    private void HandleClimbById(string playerId, bool local)
+    private void TryClimb(Climber climber, float now)
     {
-        ClimbPlayer cp;
-        if (climbersById.TryGetValue(playerId, out cp)) TryClimb(cp, local);
-    }
-
-    private void HandleSabotageById(string playerId)
-    {
-        ClimbPlayer ghost;
-        if (!roundStarted || roundFinished) return;
-        if (!climbersById.TryGetValue(playerId, out ghost) || !ghost.isToy) return;
-        if (Time.time < ghost.nextSabotageTime) return;
-
-        ClimbPlayer target = PickSabotageTarget();
-        if (target == null) return;
-
-        ghost.nextSabotageTime = Time.time + 3f;
-        target.blockedUntil = Time.time + 4f;
-        ghost.sabotageScore += 15;
-        PublishScore(ghost);
-
-        if (statusText != null)
-            statusText.text = "Призрак " + ghost.data.name + " подсветил " + target.data.name + "!";
-    }
-
-    private ClimbPlayer PickSabotageTarget()
-    {
-        List<ClimbPlayer> alive = new List<ClimbPlayer>();
-        foreach (ClimbPlayer cp in climbers)
-            if (!cp.isToy) alive.Add(cp);
-        if (alive.Count == 0) return null;
-        return alive[Random.Range(0, alive.Count)];
-    }
-
-    private void TryClimb(ClimbPlayer cp, bool local)
-    {
-        if (!roundStarted || roundFinished || cp == null) return;
-        if (cp.isToy || cp.arrivalPlace > 0) return;
-        if (Time.time < cp.blockedUntil) return;
-        if (Time.time - cp.lastTapTime < tapCooldown) return;
-        cp.lastTapTime = Time.time;
-
-        if (gazeActive)
+        if (!playing || climber.Resolved || now >= roundEnd) return;
+        AdvancePhase(now);
+        if (phase == EyePhase.Warning) return;
+        if (phase == EyePhase.Red)
         {
-            TurnIntoToy(cp);
+            climber.isToy = true;
+            climber.visualHeight = climber.height;
+            climber.pose.gameObject.SetActive(false);
+            climber.ornament.enabled = true;
+            GameManager.Instance.SetTurnedIntoToy(climber.player.playerId, true);
+            network.SendPlayerMode(climber.player.playerId, "toy");
+            statusText.text = $"{climber.player.name} теперь ёлочная игрушка!";
+            ResolveClimber();
             return;
         }
 
-        cp.height = Mathf.Clamp01(cp.height + climbStep);
-        ApplyTokenPosition(cp);
-        UpdateHeightScore(cp);
-
-        if (cp.height >= 1f)
+        if (now < climber.nextTap) return;
+        climber.nextTap = now + tapInterval;
+        climber.height = Mathf.Clamp01(climber.height + climbStep);
+        if (climber.height >= 1f)
         {
-            cp.arrivalPlace = nextArrivalPlace;
-            int bonus = ArrivalBonus(nextArrivalPlace);
-            nextArrivalPlace++;
-            cp.bonusScore += bonus;
-            PublishScore(cp);
-            if (statusText != null)
-                statusText.text = cp.data.name + " добрался до окна! Место: " + cp.arrivalPlace + " (+" + bonus + ")";
+            climber.place = ++arrivals;
+            network.SendPlayerMode(climber.player.playerId, "finished");
+            statusText.text = $"{climber.player.name} добрался до окна! Место: {climber.place}";
+            ResolveClimber();
         }
+        else RefreshStandings();
     }
 
-    private static int ArrivalBonus(int place)
+    private void ResolveClimber()
     {
-        switch (place)
+        resolvedCount++;
+        RefreshStandings();
+        if (resolvedCount == climbers.Count) FinishRound();
+    }
+
+    private void RefreshStandings()
+    {
+        var lines = new System.Text.StringBuilder();
+        foreach (Climber climber in climbers)
         {
-            case 1: return 150;
-            case 2: return 100;
-            case 3: return 60;
-            default: return 30;
+            string name = climber.player.name.Replace("<", "‹").Replace(">", "›");
+            string color = ColorUtility.ToHtmlStringRGB(climber.player.GetColor());
+            lines.AppendLine($"<color=#{color}>{name}</color> · {Mathf.RoundToInt(climber.height * 100f)}%" +
+                (climber.isToy ? " · игрушка" : climber.place > 0 ? $" · №{climber.place}" : ""));
         }
+        standingsText.text = lines.ToString();
     }
-
-    private void TurnIntoToy(ClimbPlayer cp)
-    {
-        if (cp.isToy) return;
-        cp.isToy = true;
-        cp.blockedUntil = 0f;
-        GameManager.Instance.SetTurnedIntoToy(cp.data.playerId, true);
-        NetworkManager.Instance.SendPlayerMode(cp.data.playerId, "toy");
-
-        if (cp.body != null) cp.body.color = ToyColor;
-        if (cp.badge != null) cp.badge.color = new Color(ToyColor.r, ToyColor.g, ToyColor.b, 0.85f);
-        if (cp.label != null)
-        {
-            cp.label.text = cp.data.name + " (игрушка)";
-            cp.label.color = ToyColor;
-        }
-
-        RefreshScoreboard();
-        if (statusText != null)
-            statusText.text = cp.data.name + " замер поздно и стал ёлочной игрушкой! Очки за высоту сохранены.";
-    }
-
-    private void UpdateHeightScore(ClimbPlayer cp)
-    {
-        cp.heightScore = Mathf.RoundToInt(cp.height * 100f) * 5;
-        PublishScore(cp);
-    }
-
-    private void PublishScore(ClimbPlayer cp)
-    {
-        GameManager.Instance.SetRoundScore(cp.data.playerId, 2, cp.Score);
-        RefreshScoreboard();
-    }
-
-    private void ApplyTokenPosition(ClimbPlayer cp)
-    {
-        if (cp.token == null || trackArea == null) return;
-        float usableHeight = trackArea.rect.height - cp.token.sizeDelta.y * 0.6f;
-        cp.token.anchoredPosition = new Vector2(cp.token.anchoredPosition.x, cp.height * usableHeight);
-    }
-
-    private void RefreshSabotageVisuals()
-    {
-        foreach (ClimbPlayer cp in climbers)
-        {
-            if (cp.body == null) continue;
-            if (cp.isToy) cp.body.color = ToyColor;
-            else if (Time.time < cp.blockedUntil) cp.body.color = SabotageColor;
-            else cp.body.color = NormalColor;
-        }
-    }
-
-    // ------------------------------------------------------------------
-    // Стража: мама и Тимми
-    // ------------------------------------------------------------------
-
-    private IEnumerator WatchLoop()
-    {
-        yield return new WaitForSeconds(1.5f);
-
-        while (!roundFinished)
-        {
-            float pause = Random.Range(pauseBeforeWatchMin, pauseBeforeWatchMax);
-            float waited = 0f;
-            while (waited < pause && !debugForceGaze && !roundFinished)
-            {
-                waited += Time.deltaTime;
-                yield return null;
-            }
-            debugForceGaze = false;
-            if (roundFinished) yield break;
-
-            bool anyClimber = false;
-            foreach (ClimbPlayer cp in climbers)
-                if (!cp.isToy && cp.arrivalPlace == 0) anyClimber = true;
-            if (!anyClimber) break;
-
-            bool mom = Random.value < 0.5f;
-            string watcherName = mom ? "Мама" : "Тимми";
-            if (watcherImage != null) watcherImage.sprite = mom ? momSprite : timmiSprite;
-
-            sabotageAppliedThisGaze = false;
-
-            // --- Предупреждение «Тс-с-с!» ---
-            if (watcherPanel != null) watcherPanel.SetActive(true);
-            if (warningBar != null)
-            {
-                warningBar.gameObject.SetActive(true);
-                warningBar.fillAmount = 1f;
-            }
-            float elapsed = 0f;
-            while (elapsed < warningSeconds)
-            {
-                elapsed += Time.deltaTime;
-                if (warningBar != null) warningBar.fillAmount = 1f - Mathf.Clamp01(elapsed / warningSeconds);
-                if (watcherText != null)
-                    watcherText.text = "Тс-с-с! " + watcherName + " идёт… Приготовься замереть!";
-                yield return null;
-                if (roundFinished) yield break;
-            }
-
-            // --- Взгляд ---
-            gazeActive = true;
-            if (warningBar != null) warningBar.gameObject.SetActive(false);
-            if (watcherText != null)
-                watcherText.text = watcherName + " смотрит! НЕ ДВИГАЙСЯ!";
-            if (watcherImage != null) watcherImage.color = new Color(1f, 0.82f, 0.82f, 1f);
-            if (hintText != null) hintText.text = "ЗАМРИ! Нажатия во время взгляда превращают гнома в игрушку!";
-
-            yield return new WaitForSeconds(gazeSeconds);
-
-            gazeActive = false;
-            if (watcherImage != null) watcherImage.color = Color.white;
-            if (watcherPanel != null) watcherPanel.SetActive(false);
-            if (hintText != null) hintText.text = "Можно снова лезть вверх!";
-            if (AllResolved()) break;
-        }
-
-        if (!roundFinished && AllResolved()) FinishRound();
-    }
-
-    private bool AllResolved()
-    {
-        if (climbers.Count == 0) return false;
-        foreach (ClimbPlayer cp in climbers)
-            if (!cp.isToy && cp.arrivalPlace == 0) return false;
-        return true;
-    }
-
-    // ------------------------------------------------------------------
-    // Итоги
-    // ------------------------------------------------------------------
 
     private void FinishRound()
     {
-        if (roundFinished) return;
-        roundFinished = true;
-        gazeActive = false;
-
-        if (watchRoutine != null) StopCoroutine(watchRoutine);
-        if (watcherPanel != null) watcherPanel.SetActive(false);
-        if (startButton != null) startButton.interactable = false;
-
-        // Каждому участнику фиксируем итоговый счёт раунда
-        foreach (ClimbPlayer cp in climbers)
-            GameManager.Instance.SetRoundScore(cp.data.playerId, 2, cp.Score);
-
-        if (statusText != null)
-            statusText.text = "Раунд завершён! Смотрите таблицу лидеров.";
-
-        if (roundLeaderboard != null) roundLeaderboard.Show(2);
-        else Debug.LogError("MiniGame2Manager: не назначен RoundLeaderboardUI.", this);
-    }
-
-    // ------------------------------------------------------------------
-    // Табло очков на доске
-    // ------------------------------------------------------------------
-
-    private void RebuildScoreboard()
-    {
-        foreach (GameObject row in scoreRows) if (row != null) Destroy(row);
-        scoreRows.Clear();
-        if (scoreboardContainer == null) return;
-
-        VerticalLayoutGroup layout = scoreboardContainer.GetComponent<VerticalLayoutGroup>();
-        if (layout == null)
+        playing = false;
+        finished = true;
+        foreach (Climber climber in climbers)
         {
-            layout = scoreboardContainer.gameObject.AddComponent<VerticalLayoutGroup>();
-            layout.spacing = 8f;
-            layout.childControlHeight = true;
-            layout.childControlWidth = true;
-            layout.childForceExpandWidth = true;
-            layout.childForceExpandHeight = false;
+            int bonus = climber.place switch { 1 => 180, 2 => 120, 3 => 60, _ => 0 };
+            GameManager.Instance.SetRoundScore(climber.player.playerId, 2, Mathf.RoundToInt(climber.height * 500f) + bonus);
+            if (!climber.Resolved) network.SendPlayerMode(climber.player.playerId, "finished");
         }
-
-        List<ClimbPlayer> sorted = new List<ClimbPlayer>(climbers);
-        sorted.Sort(delegate (ClimbPlayer a, ClimbPlayer b) { return b.Score.CompareTo(a.Score); });
-
-        foreach (ClimbPlayer cp in sorted)
-        {
-            GameObject row = new GameObject("ScoreRow_" + cp.data.name, typeof(RectTransform));
-            row.transform.SetParent(scoreboardContainer, false);
-            scoreRows.Add(row);
-
-            Image bg = row.AddComponent<Image>();
-            bg.color = new Color(0f, 0f, 0f, 0.35f);
-            HorizontalLayoutGroup h = row.AddComponent<HorizontalLayoutGroup>();
-            h.padding = new RectOffset(12, 12, 4, 4);
-            h.spacing = 10f;
-            h.childAlignment = TextAnchor.MiddleLeft;
-            h.childControlWidth = true;
-            h.childControlHeight = true;
-            h.childForceExpandWidth = false;
-            h.childForceExpandHeight = false;
-            LayoutElement le = row.AddComponent<LayoutElement>();
-            le.preferredHeight = 46f;
-
-            GameObject dot = new GameObject("Dot", typeof(RectTransform));
-            dot.transform.SetParent(row.transform, false);
-            Image dotImage = dot.AddComponent<Image>();
-            dotImage.color = cp.isToy ? ToyColor : cp.data.GetColor();
-            LayoutElement dotLe = dot.AddComponent<LayoutElement>();
-            dotLe.preferredWidth = 26f;
-            dotLe.preferredHeight = 26f;
-
-            AddScoreCell(row.transform, cp.data.name + (cp.isToy ? " 🧸" : ""), 1f, TextAlignmentOptions.MidlineLeft, cp.isToy ? ToyColor : Color.white);
-            AddScoreCell(row.transform, cp.Score.ToString(), 0f, TextAlignmentOptions.Center, Color.white);
-        }
-    }
-
-    private void RefreshScoreboard()
-    {
-        RebuildScoreboard();
-    }
-
-    private void AddScoreCell(Transform parent, string text, float flexible, TextAlignmentOptions align, Color color)
-    {
-        GameObject go = new GameObject("Cell", typeof(RectTransform));
-        go.transform.SetParent(parent, false);
-        TextMeshProUGUI t = go.AddComponent<TextMeshProUGUI>();
-        if (font != null) t.font = font;
-        t.text = text;
-        t.fontSize = 30f;
-        t.color = color;
-        t.alignment = align;
-        t.textWrappingMode = TextWrappingModes.NoWrap;
-        t.overflowMode = TextOverflowModes.Ellipsis;
-        LayoutElement le = go.AddComponent<LayoutElement>();
-        le.flexibleWidth = flexible;
-        if (flexible <= 0f) le.preferredWidth = 90f;
+        hudRoot.SetActive(false);
+        roundLeaderboard.Show(2);
     }
 }

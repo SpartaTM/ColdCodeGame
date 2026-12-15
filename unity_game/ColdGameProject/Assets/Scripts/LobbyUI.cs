@@ -167,7 +167,8 @@ public class LobbyUI : MonoBehaviour
         cards.Clear();
 
         IReadOnlyList<PlayerData> players = GameManager.Instance.Players;
-        if (playersCountText != null) playersCountText.text = "Гномов в лобби: " + players.Count;
+        if (playersCountText != null) playersCountText.text = $"Гномов в лобби: {players.Count}/{GameManager.MaxPlayers}";
+        if (addTestGnomeButton != null) addTestGnomeButton.interactable = players.Count < GameManager.MaxPlayers;
         if (statusText != null)
         {
             int missing = minPlayersToStart - players.Count;
@@ -221,11 +222,15 @@ public class LobbyUI : MonoBehaviour
         if (font != null) t.font = font;
         t.text = p.name;
         t.fontSize = cardFontSize;
+        t.fontSizeMin = Mathf.Min(18f, cardFontSize);
+        t.fontSizeMax = cardFontSize;
+        t.enableAutoSizing = true;
+        t.richText = false;
         t.fontStyle = FontStyles.Bold;
         t.color = new Color(0.1f, 0.1f, 0.2f, 1f);
         t.alignment = TextAlignmentOptions.MidlineLeft;
         t.textWrappingMode = TextWrappingModes.NoWrap;
-        t.overflowMode = TextOverflowModes.Ellipsis;
+        t.overflowMode = TextOverflowModes.Truncate;
         LayoutElement le = label.AddComponent<LayoutElement>();
         le.flexibleWidth = 1f;
 
@@ -255,8 +260,13 @@ public class LobbyUI : MonoBehaviour
 
     private void AddTestGnome()
     {
-        testGnomeCounter++;
-        GameManager.Instance.RegisterPlayer("test_" + testGnomeCounter, "Тест-гном " + testGnomeCounter, null);
+        GameManager gm = GameManager.Instance;
+        if (gm.IsLobbyFull) return;
+
+        string id;
+        do { id = "test_" + ++testGnomeCounter; }
+        while (gm.GetPlayer(id) != null);
+        gm.RegisterPlayer(id, "Тест-гном " + testGnomeCounter, null);
     }
 
     private static void Bind(Button button, UnityEngine.Events.UnityAction action)

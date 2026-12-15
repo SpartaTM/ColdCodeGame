@@ -12,6 +12,7 @@ public class RoundLeaderboardUI : MonoBehaviour
 {
     [Header("Корневая панель (включается/выключается)")]
     public GameObject panelRoot;
+    public GameObject statusPanel;
 
     [Header("Заголовок")]
     public TMP_Text titleText;
@@ -44,7 +45,15 @@ public class RoundLeaderboardUI : MonoBehaviour
     private readonly List<GameObject> spawnedRows = new List<GameObject>();
     private int shownGame;
     private bool isShown;
+    private bool restoreStatusPanel;
+    private bool transitioning;
+    private float continueDeadline;
+    private int displayedSeconds;
+    private TMP_Text continueLabel;
 
+    private const float AutoContinueSeconds = 25f;
+    private const float HatSize = 55f;
+    private const float RowVerticalPadding = 1f;
     private static readonly Color GoldColor = new Color(1f, 0.77f, 0.31f, 0.92f);
     private static readonly Color HeaderColor = new Color(0.10f, 0.20f, 0.37f, 0.94f);
     private static readonly Color RowColor = new Color(0.16f, 0.29f, 0.48f, 0.88f);
@@ -56,12 +65,15 @@ public class RoundLeaderboardUI : MonoBehaviour
         GameManager.EnsureExists();
         if (snowPanelSprite != null && panelRoot != null && panelRoot.TryGetComponent(out Image panel))
         {
-            panel.sprite = snowPanelSprite;
-            panel.type = Image.Type.Simple;
+            ApplySnowSprite(panel);
             panel.color = new Color(0.12f, 0.24f, 0.43f, 0.96f);
         }
         if (replayButton != null) replayButton.onClick.AddListener(OnReplayClicked);
-        if (nextButton != null) nextButton.onClick.AddListener(OnNextClicked);
+        if (nextButton != null)
+        {
+            nextButton.onClick.AddListener(OnNextClicked);
+            continueLabel = nextButton.GetComponentInChildren<TMP_Text>(true);
+        }
         if (lobbyButton != null) lobbyButton.onClick.AddListener(OnLobbyClicked);
     }
 
@@ -83,9 +95,15 @@ public class RoundLeaderboardUI : MonoBehaviour
 
     private void Update()
     {
-        if (!isShown || leaderBannerBackground == null) return;
-        float s = 1f + Mathf.Sin(Time.unscaledTime * pulseSpeed) * pulseAmount;
-        leaderBannerBackground.rectTransform.localScale = new Vector3(s, s, 1f);
+        if (!isShown || transitioning) return;
+        if (leaderBannerBackground != null)
+        {
+            float s = 1f + Mathf.Sin(Time.unscaledTime * pulseSpeed) * pulseAmount;
+            leaderBannerBackground.rectTransform.localScale = new Vector3(s, s, 1f);
+        }
+
+        UpdateContinueLabel();
+        if (Time.unscaledTime >= continueDeadline) OnNextClicked();
     }
 
     private void OnScoresChanged()
@@ -98,8 +116,20 @@ public class RoundLeaderboardUI : MonoBehaviour
     {
         GameManager gm = GameManager.Instance;
         shownGame = game >= 1 && game <= 3 ? game : (gm.CurrentMiniGame >= 1 ? gm.CurrentMiniGame : 1);
+        if (transitioning) return;
+        if (!isShown)
+        {
+            continueDeadline = Time.unscaledTime + AutoContinueSeconds;
+            displayedSeconds = -1;
+            if (statusPanel != null)
+            {
+                restoreStatusPanel = statusPanel.activeSelf;
+                statusPanel.SetActive(false);
+            }
+        }
         isShown = true;
         if (panelRoot != null) panelRoot.SetActive(true);
+        UpdateContinueLabel();
         Refresh();
     }
 
@@ -107,6 +137,17 @@ public class RoundLeaderboardUI : MonoBehaviour
     {
         isShown = false;
         if (panelRoot != null) panelRoot.SetActive(false);
+        if (restoreStatusPanel && statusPanel != null) statusPanel.SetActive(true);
+        restoreStatusPanel = false;
+        if (continueLabel != null) continueLabel.text = "Продолжить игру";
+    }
+
+    private void UpdateContinueLabel()
+    {
+        int seconds = Mathf.Max(0, Mathf.CeilToInt(continueDeadline - Time.unscaledTime));
+        if (continueLabel == null || displayedSeconds == seconds) return;
+        displayedSeconds = seconds;
+        continueLabel.text = $"Продолжить игру ({seconds})";
     }
 
     private void Refresh()
@@ -124,7 +165,12 @@ public class RoundLeaderboardUI : MonoBehaviour
                 : "👑 Лидер на данный момент: пока не определён";
         }
         if (leaderCapIcon != null)
-            leaderCapIcon.color = leader != null ? leader.GetColor() : Color.white;
+        {
+            leaderCapIcon.sprite = hatSprite;
+            leaderCapIcon.preserveAspect = true;
+            leaderCapIcon.enabled = leader != null && hatSprite != null;
+            if (leader != null) leaderCapIcon.color = leader.GetColor();
+        }
         if (leaderBannerBackground != null)
             leaderBannerBackground.color = new Color(1f, 0.78f, 0.15f, 1f);
 
@@ -142,7 +188,7 @@ public class RoundLeaderboardUI : MonoBehaviour
         if (vlg == null)
         {
             vlg = rowsContainer.gameObject.AddComponent<VerticalLayoutGroup>();
-            vlg.spacing = 7f;
+            vlg.spacing = 4f;
             vlg.childAlignment = TextAnchor.UpperCenter;
         }
         vlg.childControlWidth = true;
@@ -164,14 +210,14 @@ public class RoundLeaderboardUI : MonoBehaviour
         spawnedRows.Add(row);
 
         Image bg = row.AddComponent<Image>();
-        bg.sprite = snowPanelSprite;
+        ApplySnowSprite(bg);
         bg.raycastTarget = false;
         if (header) bg.color = HeaderColor;
         else if (place == 1) bg.color = GoldColor;
         else bg.color = place % 2 == 0 ? AlternateRowColor : RowColor;
 
         HorizontalLayoutGroup h = row.AddComponent<HorizontalLayoutGroup>();
-        h.padding = new RectOffset(24, 24, 6, 6);
+        h.padding = new RectOffset(24, 24, (int)RowVerticalPadding, (int)RowVerticalPadding);
         h.spacing = 16f;
         h.childAlignment = TextAnchor.MiddleLeft;
         h.childControlWidth = true;
@@ -180,7 +226,7 @@ public class RoundLeaderboardUI : MonoBehaviour
         h.childForceExpandHeight = true;
 
         LayoutElement le = row.AddComponent<LayoutElement>();
-        le.preferredHeight = header ? rowHeight * 0.7f : rowHeight;
+        le.preferredHeight = header ? rowHeight * 0.7f : Mathf.Max(rowHeight, HatSize + 2f * RowVerticalPadding);
 
         Color textColor = place == 1 ? new Color(0.10f, 0.12f, 0.21f) : SnowText;
         float size = header ? fontSize * 0.8f : fontSize;
@@ -190,7 +236,8 @@ public class RoundLeaderboardUI : MonoBehaviour
         GameObject cap = new GameObject("GnomeHat", typeof(RectTransform));
         cap.transform.SetParent(row.transform, false);
         LayoutElement capLayout = cap.AddComponent<LayoutElement>();
-        capLayout.preferredWidth = rowHeight * 0.85f;
+        capLayout.preferredWidth = HatSize;
+        capLayout.preferredHeight = header ? 0f : HatSize;
         if (!header && hatSprite != null)
         {
             Image icon = cap.AddComponent<Image>();
@@ -205,6 +252,14 @@ public class RoundLeaderboardUI : MonoBehaviour
         AddCell(row.transform, header ? "Всего" : p.totalScore.ToString(), 145f, 0f, TextAlignmentOptions.Center, size, textColor, true);
     }
 
+    private void ApplySnowSprite(Image image)
+    {
+        if (snowPanelSprite == null) return;
+        image.sprite = snowPanelSprite;
+        image.type = Image.Type.Sliced;
+        image.pixelsPerUnitMultiplier = 2f;
+    }
+
     private void AddCell(Transform parent, string text, float width, float flexible, TextAlignmentOptions align, float size, Color color, bool bold)
     {
         GameObject go = new GameObject("Cell", typeof(RectTransform));
@@ -217,7 +272,7 @@ public class RoundLeaderboardUI : MonoBehaviour
         t.raycastTarget = false;
         t.alignment = align;
         t.textWrappingMode = TextWrappingModes.NoWrap;
-        t.overflowMode = TextOverflowModes.Ellipsis;
+        t.overflowMode = TextOverflowModes.Truncate;
         if (bold) t.fontStyle = FontStyles.Bold;
         LayoutElement le = go.AddComponent<LayoutElement>();
         if (width > 0f) le.preferredWidth = width;
@@ -235,7 +290,14 @@ public class RoundLeaderboardUI : MonoBehaviour
     }
 
     // --- Кнопки ---
-    private void OnReplayClicked() { GameManager.Instance.ReplayCurrentMiniGame(); }
-    private void OnNextClicked() { GameManager.Instance.LoadNextAfterMiniGame(); }
-    private void OnLobbyClicked() { GameManager.Instance.LoadLobby(); }
+    private void OnReplayClicked() => Navigate(GameManager.Instance.ReplayCurrentMiniGame);
+    private void OnNextClicked() => Navigate(GameManager.Instance.LoadNextAfterMiniGame);
+    private void OnLobbyClicked() => Navigate(GameManager.Instance.LoadLobby);
+
+    private void Navigate(System.Action action)
+    {
+        if (!isShown || transitioning) return;
+        transitioning = true;
+        action();
+    }
 }

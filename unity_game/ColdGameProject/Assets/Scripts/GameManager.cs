@@ -112,6 +112,8 @@ public class GameManager : MonoBehaviour
     [SerializeField] private List<PlayerData> players = new List<PlayerData>();
 
     public IReadOnlyList<PlayerData> Players { get { return players; } }
+    public const int MaxPlayers = 4;
+    public bool IsLobbyFull => players.Count >= MaxPlayers;
 
    
     public int CurrentMiniGame { get; private set; }
@@ -172,6 +174,7 @@ public class GameManager : MonoBehaviour
         bool isNew = p == null;
         if (isNew)
         {
+            if (IsLobbyFull) return null;
             p = new PlayerData { playerId = playerId };
             players.Add(p);
         }
@@ -343,7 +346,7 @@ public class GameManager : MonoBehaviour
     {
         switch (cutsceneSceneName)
         {
-            case SceneNames.IntroCutscene: LoadMiniGame(1); break;
+            case SceneNames.IntroCutscene: LoadLobby(); break;
             case SceneNames.ChimneyCutscene: LoadMiniGame(2); break;
             case SceneNames.BalloonsCutscene: LoadMiniGame(3); break;
             default: LoadLobby(); break;

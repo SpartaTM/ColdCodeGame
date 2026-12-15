@@ -61,6 +61,13 @@ public class NetworkManager : MonoBehaviour
         public float value;
     }
 
+    [Serializable]
+    private class RosterMessage
+    {
+        public string type = "setRoster";
+        public string[] playerIds;
+    }
+
     [Header("Настройки")]
     public string serverUrl = "ws://localhost:3000?role=host";
     public float reconnectDelaySeconds = 2f;
@@ -86,6 +93,7 @@ public class NetworkManager : MonoBehaviour
     private readonly string unitySession = Guid.NewGuid().ToString("N");
     private string serverSession;
     private string lastMode;
+    private GameManager gameManager;
 
     private void Awake()
     {
@@ -100,7 +108,10 @@ public class NetworkManager : MonoBehaviour
 
     private void Start()
     {
-        if (_instance == this && autoConnect) Connect();
+        if (_instance != this) return;
+        gameManager = GameManager.EnsureExists();
+        gameManager.OnPlayersChanged += PublishRoster;
+        if (autoConnect) Connect();
     }
 
     private void Update()
@@ -124,6 +135,7 @@ public class NetworkManager : MonoBehaviour
     {
         if (_instance == this)
         {
+            if (gameManager != null) gameManager.OnPlayersChanged -= PublishRoster;
             Disconnect();
             _instance = null;
         }
@@ -242,7 +254,11 @@ public class NetworkManager : MonoBehaviour
     private void SetConnected(bool value)
     {
         IsConnected = value;
-        if (value && !string.IsNullOrEmpty(lastMode)) SendModeToPhones(lastMode);
+        if (value)
+        {
+            PublishRoster();
+            if (!string.IsNullOrEmpty(lastMode)) SendModeToPhones(lastMode);
+        }
         if (OnConnectionChanged != null) OnConnectionChanged(value);
     }
 
@@ -278,9 +294,10 @@ public class NetworkManager : MonoBehaviour
                 SetConnected(true);
                 break;
             case "join":
-                if (GameManager.Instance != null)
-                    GameManager.Instance.RegisterPlayer(msg.playerId, msg.name, msg.color);
-                if (OnPlayerJoined != null) OnPlayerJoined(msg.playerId, msg.name, msg.color);
+                bool accepted = GameManager.Instance?.RegisterPlayer(msg.playerId, msg.name, msg.color) != null;
+                Send("{\"type\":\"playerJoinResult\",\"playerId\":\"" + Esc(msg.playerId) +
+                     "\",\"accepted\":" + (accepted ? "true" : "false") + "}");
+                if (accepted && OnPlayerJoined != null) OnPlayerJoined(msg.playerId, msg.name, msg.color);
                 break;
             case "answer":
                 if (OnAnswer != null) OnAnswer(msg.playerId, msg.answerIndex);
@@ -315,6 +332,15 @@ public class NetworkManager : MonoBehaviour
     public void SendPlayerMode(string playerId, string mode)
     {
         Send("{\"type\":\"setPlayerMode\",\"playerId\":\"" + Esc(playerId) + "\",\"mode\":\"" + Esc(mode) + "\"}");
+    }
+
+    private void PublishRoster()
+    {
+        if (!IsConnected || gameManager == null) return;
+        var players = gameManager.Players;
+        var ids = new string[players.Count];
+        for (int i = 0; i < ids.Length; i++) ids[i] = players[i].playerId;
+        Send(JsonUtility.ToJson(new RosterMessage { playerIds = ids }));
     }
 
     private void Send(string json)

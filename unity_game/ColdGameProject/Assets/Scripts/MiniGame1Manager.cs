@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.UI;
 
 public class MiniGame1Manager : MonoBehaviour
@@ -11,8 +12,9 @@ public class MiniGame1Manager : MonoBehaviour
     [SerializeField] private Transform runnersContainer;
     [SerializeField] private Transform startPoint;
     [SerializeField] private Transform finishPoint;
-    [SerializeField, Min(0.1f)] private float laneSpacing = 0.38f;
-    [SerializeField, Min(0f)] private float startStagger = 1.5f;
+    [SerializeField, Min(0.1f)] private float laneSpacing = 0.85f;
+    [SerializeField, Min(0f)] private float startStagger = 1.95f;
+    [SerializeField, Min(0.01f)] private float runnerVisualScale = 0.16f;
     [SerializeField, Min(0.1f)] private float stepDistance = 2f;
     [SerializeField, Min(2)] private int minPlayers = 2;
     [SerializeField] private bool startAutomaticallyWhenReady = true;
@@ -246,8 +248,8 @@ public class MiniGame1Manager : MonoBehaviour
 
         List<PlayerData> participants = new List<PlayerData>(gameManager.Players);
         float center = (participants.Count - 1) * 0.5f;
-        float spacing = Mathf.Min(laneSpacing, 1.2f / Mathf.Max(1, participants.Count - 1));
-        float stagger = Mathf.Min(startStagger, 4.5f / Mathf.Max(1, participants.Count - 1));
+        float spacing = Mathf.Min(laneSpacing, 2.55f / Mathf.Max(1, participants.Count - 1));
+        float stagger = Mathf.Min(startStagger, 5.85f / Mathf.Max(1, participants.Count - 1));
 
         for (int i = 0; i < participants.Count; i++)
         {
@@ -255,6 +257,11 @@ public class MiniGame1Manager : MonoBehaviour
             Vector3 spawnPosition = startPoint.position + new Vector3(
                 -trackDirection * i * stagger, (i - center) * spacing, 0f);
             GnomeRunner runner = Instantiate(gnomePrefab, spawnPosition, Quaternion.identity, runnersContainer);
+            runner.transform.localScale = Vector3.one * runnerVisualScale;
+            if (!runner.TryGetComponent(out SortingGroup group))
+                group = runner.gameObject.AddComponent<SortingGroup>();
+            // Сохраняем внутренний порядок спрайтов, но сортируем гнома целиком по дорожке.
+            group.sortingOrder = 1 + (participants.Count - 1 - i) * 20;
             runner.Initialize(player, boxSprite, boxesCount, finishPoint.position.x, i * 1.731f);
             runners.Add(runner);
             runnersByPlayerId[player.playerId] = runner;
@@ -491,12 +498,12 @@ public class MiniGame1Manager : MonoBehaviour
 
         if (questionPanel != null)
             questionPanel.SetActive(false);
-        if (statusText != null)
-            statusText.text = "Раунд завершён! Итоги на экране.";
-
         if (roundLeaderboard != null)
             roundLeaderboard.Show(1);
         else
+        {
+            if (statusText != null) statusText.text = "Раунд завершён!";
             Debug.LogError("MiniGame1Manager: не назначен RoundLeaderboardUI.", this);
+        }
     }
 }

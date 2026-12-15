@@ -180,16 +180,8 @@ public class GnomeRunner : MonoBehaviour
         }
         else
         {
-            if (leftHand != null)
-            {
-                leftHand.localPosition = leftHandStartPos;
-                leftHand.localRotation = leftHandStartRot;
-            }
-            if (rightHand != null)
-            {
-                rightHand.localPosition = rightHandStartPos;
-                rightHand.localRotation = rightHandStartRot;
-            }
+            if (leftHand != null) leftHand.SetLocalPositionAndRotation(leftHandStartPos, leftHandStartRot);
+            if (rightHand != null) rightHand.SetLocalPositionAndRotation(rightHandStartPos, rightHandStartRot);
         }
     }
 
@@ -294,15 +286,13 @@ public class GnomeRunner : MonoBehaviour
             return;
 
         boxesCount--;
-        if (stackBoxes.Count == 0)
-            return;
-
-        int topIndex = stackBoxes.Count - 1;
-        SpriteRenderer droppedBox = stackBoxes[topIndex];
-        stackBoxes.RemoveAt(topIndex);
-
-        if (droppedBox != null)
-            StartCoroutine(AnimateDroppedBox(droppedBox));
+        if (stackBoxes.Count > 0)
+        {
+            int topIndex = stackBoxes.Count - 1;
+            SpriteRenderer droppedBox = stackBoxes[topIndex];
+            stackBoxes.RemoveAt(topIndex);
+            if (droppedBox != null) StartCoroutine(AnimateDroppedBox(droppedBox));
+        }
 
         UpdateHandsHold();
     }

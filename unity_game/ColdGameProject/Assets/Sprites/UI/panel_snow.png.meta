@@ -124,7 +124,7 @@ TextureImporter:
         height: 256
       alignment: 0
       pivot: {x: 0, y: 0}
-      border: {x: 0, y: 0, z: 0, w: 0}
+      border: {x: 44, y: 52, z: 44, w: 38}
       customData: 
       outline: []
       physicsShape: []
