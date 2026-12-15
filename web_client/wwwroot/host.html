@@ -1,41 +1,112 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Тест-хост (имитация Unity)</title>
-<style>
-body{font:15px/1.4 system-ui,sans-serif;margin:0;padding:16px;background:#101a2b;color:#e8eefc}
-h2{margin:18px 0 8px;font-size:16px}
-#status{display:inline-block;padding:3px 10px;border-radius:12px;background:#a33;font-weight:700}
-#status.ok{background:#2a9d5c}
-button{font:inherit;padding:8px 14px;margin:0 6px 6px 0;border:0;border-radius:8px;background:#3a86ff;color:#fff;cursor:pointer}
-button.cur{background:#e0a100;color:#000}
-button.sm{padding:4px 10px;background:#6a4cff}
-table{border-collapse:collapse;width:100%}
-td,th{padding:6px 8px;border-bottom:1px solid #2a3b5c;text-align:left}
-.dot{display:inline-block;width:14px;height:14px;border-radius:50%;vertical-align:middle;margin-right:6px}
-.off{opacity:.45}
-#log{height:260px;overflow:auto;background:#0a111d;padding:8px;font:13px ui-monospace,Consolas,monospace;border-radius:8px;white-space:pre-wrap}
-</style>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Тест-хост (имитация Unity)</title>
+    <style>
+        body {
+            font: 15px/1.4 system-ui,sans-serif;
+            margin: 0;
+            padding: 16px;
+            background: #101a2b;
+            color: #e8eefc
+        }
+
+        h2 {
+            margin: 18px 0 8px;
+            font-size: 16px
+        }
+
+        #status {
+            display: inline-block;
+            padding: 3px 10px;
+            border-radius: 12px;
+            background: #a33;
+            font-weight: 700
+        }
+
+            #status.ok {
+                background: #2a9d5c
+            }
+
+        button {
+            font: inherit;
+            padding: 8px 14px;
+            margin: 0 6px 6px 0;
+            border: 0;
+            border-radius: 8px;
+            background: #3a86ff;
+            color: #fff;
+            cursor: pointer
+        }
+
+            button.cur {
+                background: #e0a100;
+                color: #000
+            }
+
+            button.sm {
+                padding: 4px 10px;
+                background: #6a4cff
+            }
+
+        table {
+            border-collapse: collapse;
+            width: 100%
+        }
+
+        td, th {
+            padding: 6px 8px;
+            border-bottom: 1px solid #2a3b5c;
+            text-align: left
+        }
+
+        .dot {
+            display: inline-block;
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            vertical-align: middle;
+            margin-right: 6px
+        }
+
+        .off {
+            opacity: .45
+        }
+
+        #log {
+            height: 260px;
+            overflow: auto;
+            background: #0a111d;
+            padding: 8px;
+            font: 13px ui-monospace,Consolas,monospace;
+            border-radius: 8px;
+            white-space: pre-wrap
+        }
+    </style>
 </head>
 <body>
-<h1 style="margin:0 0 8px;font-size:20px">Тест-хост <span id="status">нет связи</span></h1>
-<p style="margin:0;opacity:.7">Эта страница подключается к серверу как Unity (role=host). Не открывайте её одновременно с настоящей игрой: новый хост вытесняет старого.</p>
+    <h1 style="margin:0 0 8px;font-size:20px">Тест-хост <span id="status">нет связи</span></h1>
+    <p style="margin:0;opacity:.7">Эта страница подключается к серверу как Unity (role=host). Не открывайте её одновременно с настоящей игрой: новый хост вытесняет старого.</p>
 
-<h2>Экран на всех телефонах</h2>
-<div id="modes"></div>
+    <h2>Экран на всех телефонах</h2>
+    <div id="modes"></div>
 
-<h2>Игроки</h2>
-<table>
-  <thead><tr><th>Игрок</th><th>Состояние</th><th>Ответ</th><th>tilt</th><th>fly</th><th>climb</th><th>sabotage</th><th></th></tr></thead>
-  <tbody id="players"></tbody>
-</table>
+    <h2>Результат вопроса (игра 1): какой ответ верный?</h2>
+    <div id="reveal"></div>
 
-<h2>Журнал сообщений</h2>
-<div id="log"></div>
+    <h2>Игроки</h2>
+    <table>
+        <thead><tr><th>Игрок</th><th>Состояние</th><th>Ответ</th><th>tilt</th><th>fly</th><th>climb</th><th>sabotage</th><th></th></tr></thead>
+        <tbody id="players"></tbody>
+    </table>
 
-<script>
+    <h2>Журнал сообщений</h2>
+    <div id="log"></div>
+
+    <script type="module">
+// @ts-nocheck
 const MODES = ['lobby','game1','game2','game3'];
 const players = new Map();
 let ws, curMode = null;
@@ -43,61 +114,69 @@ const $ = s => document.querySelector(s);
 
 function send(o){ if (ws && ws.readyState === 1) { ws.send(JSON.stringify(o)); log('→ ' + JSON.stringify(o)); } }
 function log(t){
-  const el = $('#log'), stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 20;
-  el.textContent += new Date().toLocaleTimeString() + '  ' + t + '\n';
-  if (el.textContent.length > 40000) el.textContent = el.textContent.slice(-30000);
-  if (stick) el.scrollTop = el.scrollHeight;
+          const el = $('#log'), stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 20;
+          el.textContent += new Date().toLocaleTimeString() + '  ' + t + '\n';
+          if (el.textContent.length > 40000) el.textContent = el.textContent.slice(-30000);
+          if (stick) el.scrollTop = el.scrollHeight;
 }
 
 MODES.forEach(m => {
-  const b = document.createElement('button'); b.textContent = m; b.dataset.m = m;
-  b.onclick = () => { curMode = m; send({type:'setMode', mode:m}); paintModes(); };
-  $('#modes').appendChild(b);
+          const b = document.createElement('button'); b.textContent = m; b.dataset.m = m;
+          b.onclick = () => { curMode = m; send({type:'setMode', mode:m}); paintModes(); };
+          $('#modes').appendChild(b);
+});
+['А','Б','В','Г'].forEach((l, i) => {
+          const b = document.createElement('button'); b.textContent = 'Верный: ' + l;
+          b.onclick = () => {
+            for (const [id, p] of players)
+              if (p.online) send({type:'answerResult', playerId:id, correct: p.answer === i, correctIndex: i});
+          };
+          $('#reveal').appendChild(b);
 });
 function paintModes(){ document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('cur', b.dataset.m === curMode)); }
 
 function render(){
-  const tb = $('#players'); tb.textContent = '';
-  for (const [id, p] of players) {
-    const tr = document.createElement('tr'); if (!p.online) tr.className = 'off';
-    const c1 = document.createElement('td');
-    const dot = document.createElement('span'); dot.className = 'dot'; dot.style.background = p.color || '#888';
-    c1.append(dot, (p.name || '?') + ' (' + id + ')');
-    const cells = [p.online ? 'в сети' + (p.toy ? ', игрушка' : '') : 'отключён',
-      p.answer === undefined ? '–' : 'АБВГ'[p.answer] + ' (' + p.answer + ')',
-      p.tilt ?? '–', p.fly ?? '–', p.climb || 0, p.sabotage || 0].map(v => { const td = document.createElement('td'); td.textContent = v; return td; });
-    const act = document.createElement('td');
-    const b = document.createElement('button'); b.className = 'sm';
-    b.textContent = p.toy ? 'Вернуть в игру' : 'Сделать игрушкой';
-    b.onclick = () => { p.toy = !p.toy; send({type:'setPlayerMode', playerId:id, mode:p.toy ? 'toy' : 'game2'}); render(); };
-    act.appendChild(b);
-    tr.append(c1, ...cells, act); tb.appendChild(tr);
-  }
+          const tb = $('#players'); tb.textContent = '';
+          for (const [id, p] of players) {
+            const tr = document.createElement('tr'); if (!p.online) tr.className = 'off';
+            const c1 = document.createElement('td');
+            const dot = document.createElement('span'); dot.className = 'dot'; dot.style.background = p.color || '#888';
+            c1.append(dot, (p.name || '?') + ' (' + id + ')');
+            const cells = [p.online ? 'в сети' + (p.toy ? ', игрушка' : '') : 'отключён',
+              p.answer === undefined ? '–' : 'АБВГ'[p.answer] + ' (' + p.answer + ')',
+              p.tilt ?? '–', p.fly ?? '–', p.climb || 0, p.sabotage || 0].map(v => { const td = document.createElement('td'); td.textContent = v; return td; });
+            const act = document.createElement('td');
+            const b = document.createElement('button'); b.className = 'sm';
+            b.textContent = p.toy ? 'Вернуть в игру' : 'Сделать игрушкой';
+            b.onclick = () => { p.toy = !p.toy; send({type:'setPlayerMode', playerId:id, mode:p.toy ? 'toy' : 'game2'}); render(); };
+            act.appendChild(b);
+            tr.append(c1, ...cells, act); tb.appendChild(tr);
+          }
 }
 
 function connect(){
-  ws = new WebSocket('ws://' + location.host + '/?role=host');
-  ws.onopen = () => { $('#status').textContent = 'подключён'; $('#status').className = 'ok'; log('подключено как host'); };
-  ws.onclose = () => { $('#status').textContent = 'нет связи'; $('#status').className = ''; setTimeout(connect, 1000); };
-  ws.onmessage = e => {
-    log('← ' + e.data);
-    let m; try { m = JSON.parse(e.data); } catch { return; }
-    if (!m.playerId) return;
-    const p = players.get(m.playerId) || { online: true };
-    players.set(m.playerId, p);
-    switch (m.type) {
-      case 'join': p.name = m.name; p.color = m.color; p.online = true; break;
-      case 'leave': p.online = false; break;
-      case 'answer': p.answer = m.answerIndex; break;
-      case 'tilt': p.tilt = m.value; break;
-      case 'fly': p.fly = m.value; break;
-      case 'climb': p.climb = (p.climb || 0) + 1; break;
-      case 'sabotage': p.sabotage = (p.sabotage || 0) + 1; break;
-    }
-    render();
-  };
+          ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/?role=host');
+          ws.onopen = () => { $('#status').textContent = 'подключён'; $('#status').className = 'ok'; log('подключено как host'); };
+          ws.onclose = () => { $('#status').textContent = 'нет связи'; $('#status').className = ''; setTimeout(connect, 1000); };
+          ws.onmessage = e => {
+            log('← ' + e.data);
+            let m; try { m = JSON.parse(e.data); } catch { return; }
+            if (!m.playerId) return;
+            const p = players.get(m.playerId) || { online: true };
+            players.set(m.playerId, p);
+            switch (m.type) {
+              case 'join': p.name = m.name; p.color = m.color; p.online = true; break;
+              case 'leave': p.online = false; break;
+              case 'answer': p.answer = m.answerIndex; break;
+              case 'tilt': p.tilt = m.value; break;
+              case 'fly': p.fly = m.value; break;
+              case 'climb': p.climb = (p.climb || 0) + 1; break;
+              case 'sabotage': p.sabotage = (p.sabotage || 0) + 1; break;
+            }
+            render();
+          };
 }
 connect();
-</script>
+    </script>
 </body>
 </html>
