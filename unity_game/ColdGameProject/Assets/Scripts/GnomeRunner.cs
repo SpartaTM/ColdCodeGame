@@ -12,6 +12,22 @@ public class GnomeRunner : MonoBehaviour
     [SerializeField] private SpriteRenderer iceOverlay;
     [SerializeField] private Transform boxStackRoot;
 
+    [System.Serializable]
+    private struct GnomeSprites
+    {
+        public Sprite body;
+        public Sprite leftHand;
+        public Sprite rightHand;
+        public Sprite leftFoot;
+        public Sprite rightFoot;
+    }
+
+    [SerializeField] private GnomeSprites blue;
+    [SerializeField] private GnomeSprites green;
+    [SerializeField] private GnomeSprites pink;
+    [SerializeField] private GnomeSprites red;
+    [SerializeField] private GnomeSprites yellow;
+
     [Header("Руки и ноги")]
     [SerializeField] private Transform leftHand;
     [SerializeField] private Transform rightHand;
@@ -42,6 +58,7 @@ public class GnomeRunner : MonoBehaviour
     private Sprite boxSprite;
     private RunnerState state;
     private float finishX;
+    private float stepTargetX;
     private float windPhase;
     private float balanceAngle;
     private float tiltInput;
@@ -64,6 +81,7 @@ public class GnomeRunner : MonoBehaviour
     public bool IsFinished { get { return state == RunnerState.Finished; } }
     public bool IsFrozen { get { return state == RunnerState.Frozen; } }
     public bool IsTerminal { get { return IsFinished || IsFrozen; } }
+    public bool HasReachedFinish { get { return transform.position.x == finishX; } }
 
     private void Awake()
     {
@@ -99,7 +117,9 @@ public class GnomeRunner : MonoBehaviour
         if (state != RunnerState.Running)
             return;
 
-        transform.position += Vector3.right * runSpeed * Time.deltaTime;
+        Vector3 position = transform.position;
+        position.x = Mathf.MoveTowards(position.x, stepTargetX, runSpeed * Time.deltaTime);
+        transform.position = position;
         AnimateFeet();
 
         float wind = Mathf.Sin(Time.time * windFrequency + windPhase) * windAmplitude;
@@ -117,6 +137,9 @@ public class GnomeRunner : MonoBehaviour
             balanceAngle = Mathf.Sign(balanceAngle) * tippingAngle * 0.45f;
             nextAllowedBoxDropTime = Time.time + boxDropCooldown;
         }
+
+        if (position.x == stepTargetX)
+            PauseForQuestion();
     }
 
     private void AnimateFeet()
@@ -185,14 +208,17 @@ public class GnomeRunner : MonoBehaviour
         boxesCount = Mathf.Max(0, startingBoxes);
         balanceAngle = 0f;
         tiltInput = 0f;
-        state = RunnerState.Running;
+        state = RunnerState.WaitingForAnswer;
 
         if (bodyRenderer == null)
             bodyRenderer = GetComponent<SpriteRenderer>();
 
         if (player != null)
         {
-            Color playerColor = player.GetColor();
+            Color playerColor = ColorUtility.TryParseHtmlString(player.colorHex, out Color parsed)
+                ? parsed
+                : Color.blue;
+            ApplyPlayerSprites(playerColor);
             if (hatRenderer != null)
                 hatRenderer.color = playerColor;
         }
@@ -205,30 +231,59 @@ public class GnomeRunner : MonoBehaviour
         UpdateHandsHold();
     }
 
+    private void ApplyPlayerSprites(Color color)
+    {
+        Color.RGBToHSV(color, out float hue, out float saturation, out _);
+        float degrees = hue * 360f;
+        GnomeSprites parts = blue;
+        if (saturation >= 0.1f)
+        {
+            if (degrees < 25f || degrees >= 350f) parts = red;
+            else if (degrees < 75f) parts = yellow;
+            else if (degrees < 165f) parts = green;
+            else if (degrees >= 260f) parts = pink;
+        }
+
+        if (bodyRenderer != null && parts.body != null) bodyRenderer.sprite = parts.body;
+        ApplyPart(leftHand, parts.leftHand);
+        ApplyPart(rightHand, parts.rightHand);
+        ApplyPart(leftFoot, parts.leftFoot);
+        ApplyPart(rightFoot, parts.rightFoot);
+    }
+
+    private static void ApplyPart(Transform part, Sprite sprite)
+    {
+        if (part != null && sprite != null && part.TryGetComponent(out SpriteRenderer renderer))
+            renderer.sprite = sprite;
+    }
+
     public void SetBalanceInput(float value)
     {
-        if (state == RunnerState.Running)
+        if (!IsTerminal)
             tiltInput = Mathf.Clamp(value, -1f, 1f);
     }
 
-    public void PauseForQuestion()
+    private void PauseForQuestion()
     {
         if (state != RunnerState.Running)
             return;
 
         state = RunnerState.WaitingForAnswer;
-        tiltInput = 0f;
         ResetFeet();
     }
 
-    public void ResumeAfterAnswer(bool correct)
+    public void ResumeAfterAnswer(bool correct, float stepDistance)
     {
         if (state != RunnerState.WaitingForAnswer)
             return;
 
         if (!correct)
+        {
             LoseOneBox();
+            return;
+        }
 
+        stepTargetX = Mathf.MoveTowards(transform.position.x, finishX, stepDistance);
         state = RunnerState.Running;
         nextAllowedBoxDropTime = Mathf.Max(nextAllowedBoxDropTime, Time.time + boxDropCooldown * 0.5f);
     }
@@ -283,19 +338,26 @@ public class GnomeRunner : MonoBehaviour
 
     private void BuildBoxStack()
     {
-        int childCount = boxStackRoot.childCount;
-        while (childCount != 0)
-        {
-            childCount--;
-            Destroy(boxStackRoot.GetChild(childCount).gameObject);
-        }
-
         stackBoxes.Clear();
-        boxStackRoot.localPosition = stackOffset;
         boxStackRoot.localRotation = Quaternion.identity;
 
-        if (boxSprite == null)
+        foreach (Transform child in boxStackRoot)
+            if (child.TryGetComponent(out SpriteRenderer renderer))
+                stackBoxes.Add(renderer);
+
+        if (stackBoxes.Count > 0)
+        {
+            stackBoxes.Sort((a, b) => a.transform.localPosition.y.CompareTo(b.transform.localPosition.y));
+            boxesCount = stackBoxes.Count;
             return;
+        }
+
+        boxStackRoot.localPosition = stackOffset;
+        if (boxSprite == null)
+        {
+            boxesCount = 0;
+            return;
+        }
 
         int baseOrder = bodyRenderer != null ? bodyRenderer.sortingOrder + 2 : 2;
         string sortingLayer = bodyRenderer != null ? bodyRenderer.sortingLayerName : "Default";

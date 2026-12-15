@@ -40,7 +40,7 @@ app.UseStaticFiles(new StaticFileOptions
 app.MapGet("/info", (HttpContext c) =>
 {
     c.Response.Headers["Access-Control-Allow-Origin"] = "*";
-    return Results.Json(new { urls = Hub.LanUrls(port), port, players = Hub.Players.Count, mode = Hub.Mode });
+    return Results.Json(new { urls = Hub.LanUrls(port), port, players = Hub.ConnectedPlayers, mode = Hub.Mode });
 });
 
 Console.WriteLine("\n🎄 Gnome controller запущен");
@@ -52,9 +52,9 @@ app.Run();
 
 sealed class Player
 {
-    public Conn? Conn;
-    public string? Join;   // последнее сообщение join (JSON) — для повтора, если Unity перезапустили
-    public bool Toy;
+    public volatile Conn? Conn;
+    public volatile string? Join;
+    public volatile bool Toy;
 }
 
 /// <summary>Обёртка над WebSocket: безопасная отправка из нескольких потоков и приём целого сообщения.</summary>
@@ -105,50 +105,129 @@ sealed class Conn(WebSocket ws)
 
 static class Hub
 {
-    static readonly string[] Modes = ["lobby", "game1", "game2", "game3"];
+    static readonly string[] Modes = ["waiting", "lobby", "game1", "game2", "game3"];
     static readonly Regex IdRx = new(@"^[\w-]{1,40}$");
     static readonly Regex ColorRx = new("^#[0-9a-fA-F]{6}$");
 
     public static volatile string Mode = "lobby";
-    public static readonly ConcurrentDictionary<string, Player> Players = new();
-    static Conn? _host;
+    static readonly ConcurrentDictionary<string, Player> Players = new();
+    static readonly object SessionLock = new();
+    static string _sessionId = Guid.NewGuid().ToString("N");
+    static string? _unitySession;
+    static volatile Conn? _host;
+    static volatile Conn? _readyHost;
+
+    public static int ConnectedPlayers => Players.Values.Count(p => p.Join != null && p.Conn != null);
 
     // ---------- Unity ----------
     public static async Task RunHost(Conn c)
     {
-        var old = Interlocked.Exchange(ref _host, c);
+        Conn? old;
+        lock (SessionLock)
+        {
+            old = _host;
+            _host = c;
+            _readyHost = null;
+        }
         if (old != null) await old.CloseAsync("replaced by new host");
         Console.WriteLine("[host] Unity подключена");
 
-        // Если Unity перезапустили — повторяем входы уже известных игроков
-        foreach (var p in Players.Values)
-            if (p.Join is { } j) await c.SendAsync(j);
-
-        while (await c.ReceiveAsync() is { } text)
+        bool firstMode = true;
+        while (await c.ReceiveAsync() is { } text && _host == c)
         {
             if (!TryParse(text, out var m)) continue;
+
+            if (Str(m["type"]) == "startSession" &&
+                Guid.TryParseExact(Str(m["unitySession"]), "N", out var unitySession))
+            {
+                if (!await StartSession(c, unitySession.ToString("N"))) break;
+                firstMode = true;
+                continue;
+            }
+
+            if (_readyHost != c) continue;
 
             switch (Str(m["type"]))
             {
                 case "setMode" when Str(m["mode"]) is { } mode && Modes.Contains(mode):
-                    Mode = mode;
-                    foreach (var p in Players.Values) p.Toy = false; // новый режим сбрасывает «игрушек»
-                    var msg = new JsonObject { ["type"] = "setMode", ["mode"] = mode }.ToJsonString();
-                    await Task.WhenAll(Players.Values.Select(p => p.Conn?.SendAsync(msg) ?? Task.CompletedTask));
+                    // Unity повторно отправляет последний режим после переподключения.
+                    bool restoringMode = firstMode && Mode == mode;
+                    firstMode = false;
+                    if (restoringMode) break;
+
+                    Task broadcast;
+                    lock (SessionLock)
+                    {
+                        if (_readyHost != c) break;
+                        Mode = mode;
+                        var msg = new JsonObject { ["type"] = "setMode", ["mode"] = mode }.ToJsonString();
+                        broadcast = Task.WhenAll(Players.Values.Select(p =>
+                        {
+                            p.Toy = false;
+                            return p.Conn?.SendAsync(msg) ?? Task.CompletedTask;
+                        }));
+                    }
+                    await broadcast;
                     Console.WriteLine($"[mode] {mode}");
                     break;
 
-                case "setPlayerMode" when Str(m["playerId"]) is { } id && Players.TryGetValue(id, out var pl):
+                case "setPlayerMode" when Str(m["playerId"]) is { } id:
                     var pm = Str(m["mode"]) ?? "";
-                    pl.Toy = pm == "toy";
                     var o = new JsonObject { ["type"] = "setPlayerMode", ["playerId"] = id, ["mode"] = pm };
-                    await (pl.Conn?.SendAsync(o.ToJsonString()) ?? Task.CompletedTask);
+                    Task update;
+                    lock (SessionLock)
+                    {
+                        if (_readyHost != c || !Players.TryGetValue(id, out var pl)) break;
+                        pl.Toy = Mode == "game2" && pm == "toy";
+                        update = pl.Conn?.SendAsync(o.ToJsonString()) ?? Task.CompletedTask;
+                    }
+                    await update;
                     break;
             }
         }
 
-        Interlocked.CompareExchange(ref _host, null, c);
+        lock (SessionLock)
+        {
+            if (_host == c) _host = null;
+            if (_readyHost == c) _readyHost = null;
+        }
         Console.WriteLine("[host] отключена");
+    }
+
+    static async Task<bool> StartSession(Conn host, string unitySession)
+    {
+        Conn[] previousPhones = [];
+        Task[] ready;
+        string session;
+        lock (SessionLock)
+        {
+            if (_host != host) return false;
+            if (_unitySession != unitySession)
+            {
+                _unitySession = unitySession;
+                _sessionId = Guid.NewGuid().ToString("N");
+                Mode = "lobby";
+                previousPhones = Players.Values.Select(p => p.Conn).OfType<Conn>().ToArray();
+                Players.Clear();
+                Console.WriteLine("[session] Список игроков очищен");
+            }
+
+            session = _sessionId;
+            var acknowledgement = new JsonObject { ["type"] = "sessionReady", ["sessionId"] = session };
+            ready = new[] {host.SendAsync(acknowledgement.ToJsonString())}
+                .Concat(Players.Values.Where(p => p.Conn != null && p.Join != null).Select(p => host.SendAsync(p.Join!)))
+                .ToArray();
+            _readyHost = host;
+        }
+
+        await Task.WhenAll(ready);
+        string reset = new JsonObject { ["type"] = "sessionReset", ["sessionId"] = session }.ToJsonString();
+        await Task.WhenAll(previousPhones.Select(async phone =>
+        {
+            await phone.SendAsync(reset);
+            await phone.CloseAsync("session reset");
+        }));
+        return true;
     }
 
     // ---------- Телефон ----------
@@ -156,32 +235,45 @@ static class Hub
     {
         if (id is null || !IdRx.IsMatch(id)) id = "p_" + Guid.NewGuid().ToString("N")[..8];
 
-        var p = Players.GetOrAdd(id, _ => new Player());
-        var old = p.Conn;
-        p.Conn = c;
-        if (old != null && old != c) await old.CloseAsync("duplicate");
+        Player p;
+        string session;
+        Conn? old;
+        Task sync;
+        lock (SessionLock)
+        {
+            session = _sessionId;
+            p = Players.GetOrAdd(id, _ => new Player());
+            old = p.Conn;
+            p.Conn = c;
+            sync = c.SendAsync(new JsonObject
+            {
+                ["type"] = "setMode",
+                ["mode"] = Mode,
+                ["sessionId"] = session,
+                ["playerId"] = id,
+                ["playerMode"] = p.Toy ? "toy" : ""
+            }.ToJsonString());
+        }
+        if (old != null) await old.CloseAsync("duplicate");
+        await sync;
 
-        // Сразу синхронизируем телефон с текущим состоянием
-        await c.SendAsync(new JsonObject { ["type"] = "setMode", ["mode"] = Mode }.ToJsonString());
-        if (p.Toy)
-            await c.SendAsync(new JsonObject { ["type"] = "setPlayerMode", ["playerId"] = id, ["mode"] = "toy" }.ToJsonString());
-
-        while (await c.ReceiveAsync() is { } text)
+        while (await c.ReceiveAsync() is { } text && p.Conn == c)
         {
             if (!TryParse(text, out var m)) continue;
 
             var type = Str(m["type"]);
+            if (type != "join" && (p.Join is null || !IsGameCommand(Mode, type))) continue;
             var o = new JsonObject { ["type"] = type, ["playerId"] = id }; // playerId берём от соединения, а не от клиента
 
             switch (type)
             {
                 case "join":
+                    if (Str(m["sessionId"]) != session) continue;
                     var name = (Str(m["name"]) ?? "Гном").Trim();
                     if (name.Length > 16) name = name[..16];
                     var color = Str(m["color"]);
                     o["name"] = name.Length == 0 ? "Гном" : name;
                     o["color"] = color != null && ColorRx.IsMatch(color) ? color.ToUpperInvariant() : "#FF3B30";
-                    p.Join = o.ToJsonString();
                     break;
 
                 case "answer":
@@ -203,16 +295,46 @@ static class Hub
                     continue;
             }
 
-            if (_host is { } h) await h.SendAsync(o.ToJsonString());
+            Task send;
+            lock (SessionLock)
+            {
+                if (session != _sessionId || p.Conn != c) break;
+                string payload = o.ToJsonString();
+                if (type == "join") p.Join = payload;
+                send = _readyHost?.SendAsync(payload) ?? Task.CompletedTask;
+            }
+            await send;
         }
 
-        if (p.Conn == c)
+        Task leave = Task.CompletedTask;
+        lock (SessionLock)
         {
-            p.Conn = null;
-            // Необязательное событие, Unity может его игнорировать
-            if (_host is { } h) await h.SendAsync(new JsonObject { ["type"] = "leave", ["playerId"] = id }.ToJsonString());
+            if (p.Conn == c)
+            {
+                p.Conn = null;
+                if (session == _sessionId && p.Join != null && _readyHost is { } h)
+                    leave = ResetAndNotify(h, id, Mode);
+            }
         }
+        await leave;
     }
+
+    static async Task ResetAndNotify(Conn host, string playerId, string mode)
+    {
+        string? axis = mode switch { "game1" => "tilt", "game3" => "fly", _ => null };
+        if (axis != null)
+            await host.SendAsync(new JsonObject { ["type"] = axis, ["playerId"] = playerId, ["value"] = 0 }.ToJsonString());
+
+        await host.SendAsync(new JsonObject { ["type"] = "leave", ["playerId"] = playerId }.ToJsonString());
+    }
+
+    static bool IsGameCommand(string mode, string? type) => mode switch
+    {
+        "game1" => type is "answer" or "tilt",
+        "game2" => type is "climb" or "sabotage",
+        "game3" => type == "fly",
+        _ => false
+    };
 
     // ---------- утилиты ----------
     public static IEnumerable<string> LanUrls(int port) =>
@@ -233,6 +355,6 @@ static class Hub
     static bool Num(JsonNode? n, out double d)
     {
         d = 0;
-        return n is JsonValue v && v.TryGetValue<double>(out d) && !double.IsNaN(d);
+        return n is JsonValue v && v.TryGetValue<double>(out d) && double.IsFinite(d);
     }
 }

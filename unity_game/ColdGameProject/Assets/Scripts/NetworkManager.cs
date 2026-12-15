@@ -17,6 +17,13 @@ public class NetworkManager : MonoBehaviour
     private static NetworkManager _instance;
     private static bool _quitting;
 
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStatics()
+    {
+        _instance = null;
+        _quitting = false;
+    }
+
     public static bool HasInstance { get { return _instance != null; } }
 
     public static NetworkManager Instance
@@ -46,6 +53,7 @@ public class NetworkManager : MonoBehaviour
     private class IncomingMessage
     {
         public string type;
+        public string sessionId;
         public string playerId;
         public string name;
         public string color;
@@ -75,6 +83,8 @@ public class NetworkManager : MonoBehaviour
 
     private CancellationTokenSource cts;
     private volatile ClientWebSocket currentSocket;
+    private readonly string unitySession = Guid.NewGuid().ToString("N");
+    private string serverSession;
     private string lastMode;
 
     private void Awake()
@@ -152,7 +162,9 @@ public class NetworkManager : MonoBehaviour
             {
                 await socket.ConnectAsync(new Uri(url), connCts.Token);
                 currentSocket = socket;
-                RunOnMain(() => SetConnected(true));
+                while (sendQueue.TryDequeue(out _)) { }
+                byte[] hello = Encoding.UTF8.GetBytes("{\"type\":\"startSession\",\"unitySession\":\"" + unitySession + "\"}");
+                await socket.SendAsync(new ArraySegment<byte>(hello), WebSocketMessageType.Text, true, connCts.Token);
 
                 Task sender = SendLoop(socket, connCts.Token);
                 await ReceiveLoop(socket, connCts.Token);
@@ -257,6 +269,14 @@ public class NetworkManager : MonoBehaviour
 
         switch (msg.type)
         {
+            case "sessionReady":
+                if (string.IsNullOrEmpty(msg.sessionId)) return;
+                bool serverRestarted = !string.IsNullOrEmpty(serverSession) && serverSession != msg.sessionId;
+                serverSession = msg.sessionId;
+                if (serverRestarted)
+                    GameManager.EnsureExists().ClearPlayers();
+                SetConnected(true);
+                break;
             case "join":
                 if (GameManager.Instance != null)
                     GameManager.Instance.RegisterPlayer(msg.playerId, msg.name, msg.color);

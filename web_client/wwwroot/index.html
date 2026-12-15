@@ -44,7 +44,6 @@ input::placeholder{color:rgba(255,255,255,.5)}
 /* game1 */
 .answers{flex:1.3;display:grid;grid-template-columns:1fr 1fr;gap:12px;min-height:0}
 .answers button{font-size:clamp(44px,14vw,68px)}
-.answers.picked button:not(.sel){opacity:.35}
 .a0{background:var(--red)}.a1{background:var(--green)}.a2{background:var(--blue)}.a3{background:#e09a00}
 .row{flex:1;display:flex;gap:12px;min-height:0}
 .row button{flex:1;font-size:clamp(22px,6.5vw,32px)}
@@ -112,13 +111,13 @@ input::placeholder{color:rgba(255,255,255,.5)}
 <script>
 'use strict';
 const $ = s => document.querySelector(s);
-const MODES = ['lobby','game1','game2','game3'];
+const MODES = ['waiting','lobby','game1','game2','game3'];
 const COLORS = ['#FF3B30','#FF9500','#FFCC00','#34C759','#00C7BE','#007AFF','#AF52DE','#FF2D92'];
 
 // ---------- профиль ----------
 let me = {};
 try { me = JSON.parse(localStorage.getItem('gnome')) || {}; } catch (e) {}
-if (!me.id) me.id = 'p_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+if (typeof me.id !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(me.id)) me.id = 'p_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 const save = () => { try { localStorage.setItem('gnome', JSON.stringify(me)); } catch (e) {} };
 save();
 if (!me.color) me.color = COLORS[0];
@@ -135,23 +134,78 @@ function hat(color) {
 const setHat = (el, c) => el.innerHTML = hat(c);
 
 // ---------- WebSocket ----------
-let ws, wsOpen = false;
-function send(o) { if (wsOpen) ws.send(JSON.stringify(Object.assign({}, o, { playerId: me.id }))); }
-function sendJoin() { send({ type: 'join', name: me.name, color: me.color }); }
+let ws;
+let synced = false;
+let sessionId;
+
+function useSession(id) {
+  if (typeof id !== 'string' || !id) return false;
+  sessionId = id;
+  if (me.joinedSessionId !== id) {
+    me.joined = false;
+    delete me.joinedSessionId;
+    save();
+  }
+  return true;
+}
+
+function send(message) {
+  if (!synced || ws.readyState !== WebSocket.OPEN) return false;
+  ws.send(JSON.stringify(message));
+  return true;
+}
+
+function sendJoin() {
+  send({ type: 'join', sessionId, name: me.name, color: me.color });
+}
+
 function connect() {
-  ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/?role=player&playerId=' + encodeURIComponent(me.id));
-  ws.onopen = () => { wsOpen = true; $('#offline').hidden = true; if (me.joined) sendJoin(); };
-  ws.onclose = () => { wsOpen = false; $('#offline').hidden = false; setTimeout(connect, 1000); };
-  ws.onmessage = e => {
-    let m; try { m = JSON.parse(e.data); } catch (_) { return; }
-    if (m.type === 'setMode' && MODES.includes(m.mode)) { state.mode = m.mode; state.toy = false; enterMode(); }
-    else if (m.type === 'setPlayerMode' && m.playerId === me.id) { state.toy = m.mode === 'toy'; render(); }
+  const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  ws = new WebSocket(scheme + '//' + location.host + '/?role=player&playerId=' + encodeURIComponent(me.id));
+  ws.onclose = event => {
+    synced = false;
+    enterMode();
+    const offline = $('#offline');
+    const replaced = event.reason === 'duplicate';
+    offline.textContent = replaced ? 'Игра открыта в другой вкладке. Для входа здесь обнови страницу.' : 'Нет связи с игрой, переподключаюсь…';
+    offline.hidden = false;
+    if (!replaced) setTimeout(connect, 1000);
+  };
+  ws.onmessage = event => {
+    let message;
+    try { message = JSON.parse(event.data); } catch (_) { return; }
+    if (message.type === 'sessionReset' && useSession(message.sessionId)) {
+      synced = false;
+      state.mode = 'lobby';
+      state.toy = false;
+      enterMode();
+    } else if (message.type === 'setMode' && MODES.includes(message.mode)) {
+      if (!synced && !useSession(message.sessionId)) return;
+      if (typeof message.playerId === 'string') {
+        me.id = message.playerId;
+        save();
+      }
+
+      state.mode = message.mode;
+      state.toy = state.mode === 'game2' && message.playerMode === 'toy';
+      enterMode();
+
+      if (!synced) {
+        synced = true;
+        $('#offline').hidden = true;
+        if (me.joined) sendJoin();
+      }
+    } else if (message.type === 'setPlayerMode' && message.playerId === me.id && state.mode === 'game2') {
+      state.toy = message.mode === 'toy';
+      render();
+    }
   };
 }
 
 // ---------- экраны ----------
 function render() {
-  const name = !me.joined ? 'login' : state.mode;
+  const joined = me.joined && sessionId && me.joinedSessionId === sessionId;
+  const name = !joined ? 'login' : state.mode === 'waiting' ? 'lobby' : state.mode;
   document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === name));
   const c = $('#climb');
   c.classList.toggle('toy', state.toy);
@@ -159,10 +213,8 @@ function render() {
 }
 function enterMode() { // сброс управления при каждой смене режима (в т.ч. повторный setMode того же режима)
   input.btn.tilt = input.btn.fly = 0; input.gyro.tilt = input.gyro.fly = 0; input.base = null;
-  last.tilt = last.fly = 0;
+  last.tilt = last.fly = null;
   document.querySelectorAll('.down').forEach(b => b.classList.remove('down'));
-  document.querySelectorAll('.answers button').forEach(b => b.classList.remove('sel'));
-  $('#answers').classList.remove('picked');
   render();
 }
 
@@ -183,11 +235,11 @@ paintColors();
 $('#goBtn').onclick = () => {
   const n = $('#name').value.trim();
   if (!n) { $('#err').textContent = 'Введи имя, чтобы гномы тебя узнали'; return; }
-  if (!wsOpen) { $('#err').textContent = 'Нет связи с игрой, подожди секунду'; return; }
-  me.name = n; me.joined = true; save();
+  if (!synced || ws.readyState !== WebSocket.OPEN) { $('#err').textContent = 'Нет связи с игрой, подожди секунду'; return; }
+  me.name = n; me.joined = true; me.joinedSessionId = sessionId; save();
   sendJoin(); showLobbyInfo(); render();
 };
-$('#resetBtn').onclick = () => { me.joined = false; save(); render(); };
+$('#resetBtn').onclick = () => { me.joined = false; delete me.joinedSessionId; save(); render(); };
 function showLobbyInfo() { $('#lobbyName').textContent = me.name; setHat($('#hatLobby'), me.color); }
 
 // ---------- игра 1: ответы ----------
@@ -196,10 +248,7 @@ function showLobbyInfo() { $('#lobbyName').textContent = me.name; setHat($('#hat
   b.className = 'a' + i; b.textContent = l;
   b.onpointerdown = e => {
     e.preventDefault();
-    document.querySelectorAll('.answers button').forEach(x => x.classList.toggle('sel', x === b));
-    $('#answers').classList.add('picked');
-    send({ type: 'answer', answerIndex: i });
-    buzz(25);
+    if (send({ type: 'answer', answerIndex: i })) buzz(25);
   };
   $('#answers').appendChild(b);
 });
@@ -215,7 +264,7 @@ $('#climb').onpointerdown = e => {
 
 // ---------- управление: кнопки + гироскоп (tilt для game1, fly для game3) ----------
 const input = { btn: { tilt: 0, fly: 0 }, gyro: { tilt: 0, fly: 0 }, base: null };
-const last = { tilt: 0, fly: 0 };
+const last = { tilt: null, fly: null };
 document.querySelectorAll('[data-hold]').forEach(b => {
   const k = b.dataset.hold, v = Number(b.dataset.v);
   b.onpointerdown = e => { e.preventDefault(); input.btn[k] = v; b.classList.add('down'); buzz(10); };
@@ -225,10 +274,13 @@ document.querySelectorAll('[data-hold]').forEach(b => {
 // отправка ~20 раз/сек и только при изменении
 setInterval(() => {
   const kind = state.mode === 'game1' ? 'tilt' : state.mode === 'game3' ? 'fly' : null;
-  if (!kind || !me.joined) return;
+  if (!kind || !me.joined || !synced) return;
   const v = input.btn[kind] !== 0 ? input.btn[kind] : input.gyro[kind];
   const r = Math.round(v * 100) / 100;
-  if (Math.abs(r - last[kind]) >= 0.02 || (r === 0 && last[kind] !== 0)) { last[kind] = r; send({ type: kind, value: r }); }
+  const previous = last[kind];
+  if (previous === null || Math.abs(r - previous) >= 0.02 || (r === 0 && previous !== 0)) {
+    if (send({ type: kind, value: r })) last[kind] = r;
+  }
 }, 50);
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));

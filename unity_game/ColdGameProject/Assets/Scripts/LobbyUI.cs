@@ -25,8 +25,8 @@ public class LobbyUI : MonoBehaviour
     public float cardFontSize = 42f;
 
     [Header("Кнопки")]
-    public Button startGameButton;        // «Старт игры (с Игры 1)»
-    public Button watchPrologueButton;    // «Посмотреть пролог»
+    public Button startGameButton;        // «Начать игру»
+    public Button watchPrologueButton;    // «Пролог»
     public Button game1Button;
     public Button game2Button;
     public Button game3Button;
@@ -44,24 +44,22 @@ public class LobbyUI : MonoBehaviour
         GameManager.EnsureExists();
         NetworkManager.EnsureExists();
 
-        Bind(startGameButton, "Старт игры (с Игры 1)", OnStartGame);
-        Bind(watchPrologueButton, "Посмотреть пролог", () => GameManager.Instance.LoadIntroCutscene());
-        Bind(game1Button, "Игра 1", () => QuickStart(1));
-        Bind(game2Button, "Игра 2", () => QuickStart(2));
-        Bind(game3Button, "Игра 3", () => QuickStart(3));
-        Bind(addTestGnomeButton, null, AddTestGnome);
+        Bind(startGameButton, OnStartGame);
+        Bind(watchPrologueButton, () => GameManager.Instance.LoadIntroCutscene());
+        Bind(game1Button, () => QuickStart(1));
+        Bind(game2Button, () => QuickStart(2));
+        Bind(game3Button, () => QuickStart(3));
+        Bind(addTestGnomeButton, AddTestGnome);
     }
 
     private void OnEnable()
     {
         GameManager.Instance.OnPlayersChanged += RefreshPlayers;
-        NetworkManager.Instance.OnPlayerJoined += OnPlayerJoined;
     }
 
     private void OnDisable()
     {
         if (GameManager.HasInstance) GameManager.Instance.OnPlayersChanged -= RefreshPlayers;
-        if (NetworkManager.HasInstance) NetworkManager.Instance.OnPlayerJoined -= OnPlayerJoined;
     }
 
     private void Start()
@@ -70,12 +68,6 @@ public class LobbyUI : MonoBehaviour
         BuildQr();
         RefreshPlayers();
         NetworkManager.Instance.SendModeToPhones("lobby");
-        if (statusText != null) statusText.text = "";
-    }
-
-    private void OnPlayerJoined(string id, string name, string color)
-    {
-        RefreshPlayers();
     }
 
     // ------------------------------------------------------------------
@@ -176,6 +168,13 @@ public class LobbyUI : MonoBehaviour
 
         IReadOnlyList<PlayerData> players = GameManager.Instance.Players;
         if (playersCountText != null) playersCountText.text = "Гномов в лобби: " + players.Count;
+        if (statusText != null)
+        {
+            int missing = minPlayersToStart - players.Count;
+            statusText.text = missing > 0
+                ? $"До начала игры осталось подключить гномов: {missing}"
+                : "Можно начинать игру";
+        }
         if (playersContainer == null) return;
 
         if (playersContainer.GetComponent<LayoutGroup>() == null)
@@ -260,14 +259,9 @@ public class LobbyUI : MonoBehaviour
         GameManager.Instance.RegisterPlayer("test_" + testGnomeCounter, "Тест-гном " + testGnomeCounter, null);
     }
 
-    private static void Bind(Button button, string label, UnityEngine.Events.UnityAction action)
+    private static void Bind(Button button, UnityEngine.Events.UnityAction action)
     {
         if (button == null) return;
-        if (!string.IsNullOrEmpty(label))
-        {
-            TMP_Text t = button.GetComponentInChildren<TMP_Text>(true);
-            if (t != null) t.text = label;
-        }
         button.onClick.AddListener(action);
     }
 }

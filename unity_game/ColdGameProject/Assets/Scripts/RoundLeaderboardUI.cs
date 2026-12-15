@@ -26,14 +26,16 @@ public class RoundLeaderboardUI : MonoBehaviour
     [Header("Таблица")]
     public RectTransform rowsContainer;   // сюда добавляются строки
     public TMP_FontAsset font;            // шрифт с кириллицей (необязательно)
+    public Sprite snowPanelSprite;
+    public Sprite hatSprite;
     public int maxRows = 8;
     public float rowHeight = 86f;
     public float fontSize = 44f;
 
     [Header("Кнопки")]
     public Button replayButton;           // «Играть снова»
-    public Button nextButton;             // «Далее по сюжету»
-    public Button lobbyButton;            // «В лобби»
+    public Button nextButton;             // «Продолжить игру»
+    public Button lobbyButton;            // «В меню»
 
     [Header("Поведение")]
     public bool showOnStart = false;
@@ -43,14 +45,21 @@ public class RoundLeaderboardUI : MonoBehaviour
     private int shownGame;
     private bool isShown;
 
-    private static readonly Color GoldColor = new Color(1f, 0.82f, 0.2f, 0.9f);
-    private static readonly Color SilverColor = new Color(0.8f, 0.85f, 0.92f, 0.85f);
-    private static readonly Color BronzeColor = new Color(0.85f, 0.55f, 0.3f, 0.85f);
-    private static readonly Color RowColor = new Color(1f, 1f, 1f, 0.16f);
+    private static readonly Color GoldColor = new Color(1f, 0.77f, 0.31f, 0.92f);
+    private static readonly Color HeaderColor = new Color(0.10f, 0.20f, 0.37f, 0.94f);
+    private static readonly Color RowColor = new Color(0.16f, 0.29f, 0.48f, 0.88f);
+    private static readonly Color AlternateRowColor = new Color(0.21f, 0.36f, 0.56f, 0.88f);
+    private static readonly Color SnowText = new Color(0.96f, 0.98f, 1f);
 
     private void Awake()
     {
         GameManager.EnsureExists();
+        if (snowPanelSprite != null && panelRoot != null && panelRoot.TryGetComponent(out Image panel))
+        {
+            panel.sprite = snowPanelSprite;
+            panel.type = Image.Type.Simple;
+            panel.color = new Color(0.12f, 0.24f, 0.43f, 0.96f);
+        }
         if (replayButton != null) replayButton.onClick.AddListener(OnReplayClicked);
         if (nextButton != null) nextButton.onClick.AddListener(OnNextClicked);
         if (lobbyButton != null) lobbyButton.onClick.AddListener(OnLobbyClicked);
@@ -120,7 +129,12 @@ public class RoundLeaderboardUI : MonoBehaviour
             leaderBannerBackground.color = new Color(1f, 0.78f, 0.15f, 1f);
 
         // --- Таблица ---
-        foreach (GameObject row in spawnedRows) if (row != null) Destroy(row);
+        foreach (GameObject row in spawnedRows)
+        {
+            if (row == null) continue;
+            row.SetActive(false);
+            Destroy(row);
+        }
         spawnedRows.Clear();
         if (rowsContainer == null) return;
 
@@ -128,7 +142,7 @@ public class RoundLeaderboardUI : MonoBehaviour
         if (vlg == null)
         {
             vlg = rowsContainer.gameObject.AddComponent<VerticalLayoutGroup>();
-            vlg.spacing = 10f;
+            vlg.spacing = 7f;
             vlg.childAlignment = TextAnchor.UpperCenter;
         }
         vlg.childControlWidth = true;
@@ -150,11 +164,11 @@ public class RoundLeaderboardUI : MonoBehaviour
         spawnedRows.Add(row);
 
         Image bg = row.AddComponent<Image>();
-        if (header) bg.color = new Color(0f, 0f, 0f, 0.35f);
+        bg.sprite = snowPanelSprite;
+        bg.raycastTarget = false;
+        if (header) bg.color = HeaderColor;
         else if (place == 1) bg.color = GoldColor;
-        else if (place == 2) bg.color = SilverColor;
-        else if (place == 3) bg.color = BronzeColor;
-        else bg.color = RowColor;
+        else bg.color = place % 2 == 0 ? AlternateRowColor : RowColor;
 
         HorizontalLayoutGroup h = row.AddComponent<HorizontalLayoutGroup>();
         h.padding = new RectOffset(24, 24, 6, 6);
@@ -168,23 +182,27 @@ public class RoundLeaderboardUI : MonoBehaviour
         LayoutElement le = row.AddComponent<LayoutElement>();
         le.preferredHeight = header ? rowHeight * 0.7f : rowHeight;
 
-        Color textColor = header ? Color.white : new Color(0.1f, 0.1f, 0.2f, 1f);
-        float size = header ? fontSize * 0.7f : fontSize;
+        Color textColor = place == 1 ? new Color(0.10f, 0.12f, 0.21f) : SnowText;
+        float size = header ? fontSize * 0.8f : fontSize;
 
-        AddCell(row.transform, header ? "Место" : place.ToString(), 140f, 0f, TextAlignmentOptions.Center, size, textColor, true);
+        AddCell(row.transform, header ? "Место" : place.ToString(), 112f, 0f, TextAlignmentOptions.Center, size, textColor, true);
 
-        // квадратик цвета колпака
-        GameObject sw = new GameObject("Swatch", typeof(RectTransform));
-        sw.transform.SetParent(row.transform, false);
-        Image swImg = sw.AddComponent<Image>();
-        swImg.color = header ? Color.clear : p.GetColor();
-        LayoutElement swLe = sw.AddComponent<LayoutElement>();
-        swLe.preferredWidth = rowHeight * 0.55f;
-        swLe.preferredHeight = rowHeight * 0.55f;
+        GameObject cap = new GameObject("GnomeHat", typeof(RectTransform));
+        cap.transform.SetParent(row.transform, false);
+        LayoutElement capLayout = cap.AddComponent<LayoutElement>();
+        capLayout.preferredWidth = rowHeight * 0.85f;
+        if (!header && hatSprite != null)
+        {
+            Image icon = cap.AddComponent<Image>();
+            icon.sprite = hatSprite;
+            icon.color = p.GetColor();
+            icon.preserveAspect = true;
+            icon.raycastTarget = false;
+        }
 
         AddCell(row.transform, header ? "Гном" : p.name, 0f, 1f, TextAlignmentOptions.MidlineLeft, size, textColor, !header);
-        AddCell(row.transform, header ? "За раунд" : "+" + p.GetGameScore(shownGame), 240f, 0f, TextAlignmentOptions.Center, size, textColor, !header);
-        AddCell(row.transform, header ? "Всего" : p.totalScore.ToString(), 220f, 0f, TextAlignmentOptions.Center, size, textColor, true);
+        AddCell(row.transform, header ? "За раунд" : "+" + p.GetGameScore(shownGame), 175f, 0f, TextAlignmentOptions.Center, size, textColor, !header);
+        AddCell(row.transform, header ? "Всего" : p.totalScore.ToString(), 145f, 0f, TextAlignmentOptions.Center, size, textColor, true);
     }
 
     private void AddCell(Transform parent, string text, float width, float flexible, TextAlignmentOptions align, float size, Color color, bool bold)
@@ -196,6 +214,7 @@ public class RoundLeaderboardUI : MonoBehaviour
         t.text = text;
         t.fontSize = size;
         t.color = color;
+        t.raycastTarget = false;
         t.alignment = align;
         t.textWrappingMode = TextWrappingModes.NoWrap;
         t.overflowMode = TextOverflowModes.Ellipsis;

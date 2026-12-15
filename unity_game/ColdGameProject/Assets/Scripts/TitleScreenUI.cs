@@ -20,6 +20,8 @@ public class TitleScreenUI : MonoBehaviour
 
     private Vector3 startButtonBaseScale = Vector3.one;
 
+
+
     private void Awake()
     {
         GameManager.EnsureExists();
@@ -57,11 +59,13 @@ public class TitleScreenUI : MonoBehaviour
 
     private void OnStartAdventure()
     {
+        GameManager.Instance.ResetAllScores();
         GameManager.Instance.LoadIntroCutscene();
     }
 
     private void OnSkipToLobby()
     {
+        GameManager.Instance.ResetAllScores();
         GameManager.Instance.LoadLobby();
     }
 

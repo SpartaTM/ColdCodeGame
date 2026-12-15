@@ -70,6 +70,13 @@ public class GameManager : MonoBehaviour
     private static GameManager _instance;
     private static bool _quitting;
 
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStatics()
+    {
+        _instance = null;
+        _quitting = false;
+    }
+
     public static bool HasInstance { get { return _instance != null; } }
 
     public static GameManager Instance
@@ -123,6 +130,7 @@ public class GameManager : MonoBehaviour
             return;
         }
         _instance = this;
+        ClearPlayers();
         DontDestroyOnLoad(gameObject);
         SceneManager.sceneLoaded += OnSceneLoaded;
     }
@@ -198,6 +206,7 @@ public class GameManager : MonoBehaviour
     {
         players.Clear();
         if (OnPlayersChanged != null) OnPlayersChanged();
+        if (OnScoresChanged != null) OnScoresChanged();
     }
 
     public void SetTurnedIntoToy(string playerId, bool value)
