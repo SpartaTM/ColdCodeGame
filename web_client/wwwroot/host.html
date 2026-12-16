@@ -106,7 +106,6 @@
     <div id="log"></div>
 
     <script type="module">
-// @ts-nocheck
 const MODES = ['lobby','game1','game2','game3'];
 const unitySession = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
 const players = new Map();

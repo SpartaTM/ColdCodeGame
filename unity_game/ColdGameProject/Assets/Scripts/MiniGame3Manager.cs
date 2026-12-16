@@ -230,7 +230,6 @@ public class MiniGame3Manager : MonoBehaviour
 
     private void SpawnWave()
     {
-        // Один и тот же маршрут для всех дорожек.
         bool gift = lastSpawnWasCloud || Random.value < 0.62f;
         lastSpawnWasCloud = !gift;
         float altitude = SpawnAltitudes[Random.Range(0, SpawnAltitudes.Length)];

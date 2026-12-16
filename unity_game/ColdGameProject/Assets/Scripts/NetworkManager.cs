@@ -7,11 +7,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 
-/// <summary>
-/// Подключение к локальному серверу как host: ws://localhost:3000?role=host.
-/// Все события вызываются в главном потоке Unity.
-/// Сцены подписываются в OnEnable и отписываются в OnDisable.
-/// </summary>
 public class NetworkManager : MonoBehaviour
 {
     private static NetworkManager _instance;
@@ -73,14 +68,13 @@ public class NetworkManager : MonoBehaviour
     public float reconnectDelaySeconds = 2f;
     public bool autoConnect = true;
 
-    // ---- События для активной сцены ----
-    public event Action<string, string, string> OnPlayerJoined;   // playerId, name, colorHex
-    public event Action<string, int> OnAnswer;                    // playerId, answerIndex
-    public event Action<string, float> OnTilt;                    // playerId, value (-1..1)
-    public event Action<string> OnClimb;                          // playerId
-    public event Action<string> OnSabotage;                       // playerId
-    public event Action<string, float> OnFly;                     // playerId, value
-    public event Action<bool> OnConnectionChanged;                // true = соединение установлено
+    public event Action<string, string, string> OnPlayerJoined;
+    public event Action<string, int> OnAnswer;
+    public event Action<string, float> OnTilt;
+    public event Action<string> OnClimb;
+    public event Action<string> OnSabotage;
+    public event Action<string, float> OnFly;
+    public event Action<bool> OnConnectionChanged;
 
     public bool IsConnected { get; private set; }
 
@@ -94,6 +88,7 @@ public class NetworkManager : MonoBehaviour
     private string serverSession;
     private string lastMode;
     private GameManager gameManager;
+    private LocalGameServer localServer;
 
     private void Awake()
     {
@@ -129,6 +124,7 @@ public class NetworkManager : MonoBehaviour
     {
         _quitting = true;
         Disconnect();
+        localServer?.Dispose();
     }
 
     private void OnDestroy()
@@ -137,17 +133,20 @@ public class NetworkManager : MonoBehaviour
         {
             if (gameManager != null) gameManager.OnPlayersChanged -= PublishRoster;
             Disconnect();
+            localServer?.Dispose();
             _instance = null;
         }
     }
 
-    // ------------------------------------------------------------------
-    // Подключение
-    // ------------------------------------------------------------------
 
     public void Connect()
     {
         if (cts != null) return;
+        if (localServer == null && Uri.TryCreate(serverUrl, UriKind.Absolute, out Uri endpoint) && endpoint.IsLoopback)
+        {
+            localServer = new LocalGameServer();
+            StartCoroutine(localServer.Start(endpoint.Port));
+        }
         cts = new CancellationTokenSource();
         string url = serverUrl;
         float delay = Mathf.Max(0.5f, reconnectDelaySeconds);
@@ -262,11 +261,7 @@ public class NetworkManager : MonoBehaviour
         if (OnConnectionChanged != null) OnConnectionChanged(value);
     }
 
-    // ------------------------------------------------------------------
-    // Приём сообщений от телефонов
-    // ------------------------------------------------------------------
 
-    /// <summary>Позволяет подать JSON вручную (тест без телефонов).</summary>
     public void InjectMessage(string json)
     {
         HandleMessage(json);
@@ -317,18 +312,13 @@ public class NetworkManager : MonoBehaviour
         }
     }
 
-    // ------------------------------------------------------------------
-    // Отправка на телефоны
-    // ------------------------------------------------------------------
 
-    /// <summary>Переключает режим экрана на всех телефонах: {"type":"setMode","mode":mode}.</summary>
     public void SendModeToPhones(string mode)
     {
         lastMode = mode;
         Send("{\"type\":\"setMode\",\"mode\":\"" + Esc(mode) + "\"}");
     }
 
-    /// <summary>Переключает режим экрана одного телефона: {"type":"setPlayerMode",...}.</summary>
     public void SendPlayerMode(string playerId, string mode)
     {
         Send("{\"type\":\"setPlayerMode\",\"playerId\":\"" + Esc(playerId) + "\",\"mode\":\"" + Esc(mode) + "\"}");

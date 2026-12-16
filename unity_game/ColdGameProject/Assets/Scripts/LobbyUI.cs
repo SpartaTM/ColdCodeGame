@@ -8,33 +8,32 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-/// <summary>Экран лобби (LobbyScene): QR-код, ссылка, карточки гномов, запуск игр.</summary>
 public class LobbyUI : MonoBehaviour
 {
     [Header("Подключение")]
     public int serverPort = 3000;
     public RawImage qrImage;
     public TMP_Text urlText;
-    public TMP_Text hintText;             // «Отсканируйте QR-код телефоном»
+    public TMP_Text hintText;
 
     [Header("Игроки")]
     public RectTransform playersContainer;
     public TMP_Text playersCountText;
-    public Sprite hatSprite;              // необязательно: иконка колпака (белая), красится в цвет игрока
-    public TMP_FontAsset font;            // шрифт с кириллицей (необязательно)
+    public Sprite hatSprite;
+    public TMP_FontAsset font;
     public float cardFontSize = 42f;
 
     [Header("Кнопки")]
-    public Button startGameButton;        // «Начать игру»
-    public Button watchPrologueButton;    // «Пролог»
+    public Button startGameButton;
+    public Button watchPrologueButton;
     public Button game1Button;
     public Button game2Button;
     public Button game3Button;
-    public Button addTestGnomeButton;     // необязательно: тестовый гном без телефона
+    public Button addTestGnomeButton;
     public TMP_Text statusText;
 
     [Header("Правила")]
-    public int minPlayersToStart = 2;     // минимум два участника по требованиям хакатона
+    public int minPlayersToStart = 2;
 
     private readonly List<GameObject> cards = new List<GameObject>();
     private int testGnomeCounter;
@@ -70,9 +69,6 @@ public class LobbyUI : MonoBehaviour
         NetworkManager.Instance.SendModeToPhones("lobby");
     }
 
-    // ------------------------------------------------------------------
-    // QR-код и адрес
-    // ------------------------------------------------------------------
 
     private void BuildQr()
     {
@@ -94,7 +90,6 @@ public class LobbyUI : MonoBehaviour
         }
     }
 
-    /// <summary>Локальный IPv4 ПК. Предпочитает активный физический адаптер со шлюзом (Wi-Fi/Ethernet).</summary>
     public static string GetLocalIPv4()
     {
         string best = null;
@@ -157,9 +152,6 @@ public class LobbyUI : MonoBehaviour
         return "127.0.0.1";
     }
 
-    // ------------------------------------------------------------------
-    // Карточки игроков
-    // ------------------------------------------------------------------
 
     private void RefreshPlayers()
     {
@@ -237,9 +229,6 @@ public class LobbyUI : MonoBehaviour
         return card;
     }
 
-    // ------------------------------------------------------------------
-    // Кнопки
-    // ------------------------------------------------------------------
 
     private void OnStartGame()
     {
@@ -276,15 +265,13 @@ public class LobbyUI : MonoBehaviour
     }
 }
 
-/// <summary>Генератор QR-кода без внешних библиотек (байтовый режим, коррекция M, версии 1–10).</summary>
 public static class QrCodeGenerator
 {
     private static readonly int[] EccPerBlockM = { -1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26 };
     private static readonly int[] BlocksM = { -1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5 };
     private const int MaxVersion = 10;
-    private const int FormatBitsM = 0; // уровень M
+    private const int FormatBitsM = 0;
 
-    /// <summary>Создаёт текстуру QR. Чёрные модули на белом фоне, с «тихой зоной».</summary>
     public static Texture2D CreateTexture(string text, int targetPixels, int quietZone)
     {
         bool[,] m = Encode(text);
@@ -299,7 +286,7 @@ public static class QrCodeGenerator
 
         for (int ty = 0; ty < px; ty++)
         {
-            int my = (px - 1 - ty) / scale - quietZone; // в текстуре строка 0 — снизу
+            int my = (px - 1 - ty) / scale - quietZone;
             for (int tx = 0; tx < px; tx++)
             {
                 int mx = tx / scale - quietZone;
@@ -316,7 +303,6 @@ public static class QrCodeGenerator
         return tex;
     }
 
-    /// <summary>Возвращает матрицу модулей [y, x]; true — тёмный модуль.</summary>
     public static bool[,] Encode(string text)
     {
         byte[] data = Encoding.UTF8.GetBytes(text);
@@ -331,9 +317,8 @@ public static class QrCodeGenerator
         }
         if (version < 0) throw new ArgumentException("Текст слишком длинный для QR (поддерживается до версии 10).");
 
-        // --- Битовый поток ---
         List<bool> bits = new List<bool>();
-        AppendBits(bits, 0x4, 4);                         // режим: байты
+        AppendBits(bits, 0x4, 4);
         AppendBits(bits, data.Length, version <= 9 ? 8 : 16);
         foreach (byte b in data) AppendBits(bits, b, 8);
         AppendBits(bits, 0, Math.Min(4, capacityBits - bits.Count));
@@ -358,7 +343,7 @@ public static class QrCodeGenerator
             qr.DrawFormatBits(mask);
             int penalty = qr.Penalty();
             if (penalty < minPenalty) { minPenalty = penalty; bestMask = mask; }
-            qr.ApplyMask(mask); // отмена (XOR)
+            qr.ApplyMask(mask);
         }
         qr.ApplyMask(bestMask);
         qr.DrawFormatBits(bestMask);
@@ -632,7 +617,6 @@ public static class QrCodeGenerator
         {
             int result = 0;
 
-            // Правило 1: длинные серии одного цвета
             for (int a = 0; a < size; a++)
             {
                 for (int dir = 0; dir < 2; dir++)
@@ -649,7 +633,6 @@ public static class QrCodeGenerator
                 }
             }
 
-            // Правило 2: блоки 2x2
             for (int y = 0; y < size - 1; y++)
                 for (int x = 0; x < size - 1; x++)
                 {
@@ -657,7 +640,6 @@ public static class QrCodeGenerator
                     if (c == Modules[y, x + 1] && c == Modules[y + 1, x] && c == Modules[y + 1, x + 1]) result += 3;
                 }
 
-            // Правило 3: узор, похожий на «глаз»
             for (int a = 0; a < size; a++)
                 for (int b = 0; b <= size - 11; b++)
                     for (int dir = 0; dir < 2; dir++)
@@ -673,13 +655,11 @@ public static class QrCodeGenerator
                         if (okB) result += 40;
                     }
 
-            // Правило 4: баланс тёмных и светлых
             int dark = 0;
             for (int y = 0; y < size; y++)
                 for (int x = 0; x < size; x++)
                     if (Modules[y, x]) dark++;
             int total = size * size;
-            // N4: целое число полных шагов по 5 процентных пунктов от 50%.
             int k4 = Math.Abs(dark * 20 - total * 10) / total;
             result += k4 * 10;
 

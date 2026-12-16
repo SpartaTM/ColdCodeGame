@@ -30,7 +30,7 @@ public class CutscenePlayer : MonoBehaviour
     [SerializeField] private Image rightActor;
     [SerializeField] private Button skipButton;
     [Header("Final ornaments")]
-    [SerializeField] private Transform finalOrnamentsRoot;
+    [SerializeField] private RectTransform finalOrnamentsRoot;
     [SerializeField] private Sprite ornamentBaseSprite;
     [SerializeField] private Sprite ornamentHatSprite;
 
@@ -131,11 +131,15 @@ public class CutscenePlayer : MonoBehaviour
 
     private void BuildOrnamentIcons(System.Collections.Generic.IReadOnlyList<PlayerData> players)
     {
-        if (finalOrnamentsRoot == null) return;
         for (int i = finalOrnamentsRoot.childCount - 1; i >= 0; i--)
             Destroy(finalOrnamentsRoot.GetChild(i).gameObject);
 
-        float spacing = 150f;
+        var iconSize = new Vector2(256f, 288f);
+        const float gap = 24f;
+        float rowWidth = players.Count * iconSize.x + (players.Count - 1) * gap;
+        Rect available = finalOrnamentsRoot.rect;
+        float scale = Mathf.Min(1f, available.width / rowWidth, available.height / iconSize.y);
+        float spacing = (iconSize.x + gap) * scale;
         float start = -(players.Count - 1) * spacing * 0.5f;
         for (int i = 0; i < players.Count; i++)
         {
@@ -146,7 +150,7 @@ public class CutscenePlayer : MonoBehaviour
             baseImage.preserveAspect = true;
             var rect = (RectTransform)icon.transform;
             rect.anchoredPosition = new Vector2(start + i * spacing, 0f);
-            rect.sizeDelta = new Vector2(128f, 144f);
+            rect.sizeDelta = iconSize * scale;
 
             var hatObject = new GameObject("OrnamentHat", typeof(RectTransform));
             hatObject.transform.SetParent(icon.transform, false);

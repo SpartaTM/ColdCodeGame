@@ -3,11 +3,6 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-/// <summary>
-/// Универсальная панель результатов после мини-игры.
-/// Вызов из мини-игры: roundLeaderboard.Show(1);  // 1, 2 или 3
-/// Строки таблицы создаются кодом — отдельный префаб строки не нужен.
-/// </summary>
 public class RoundLeaderboardUI : MonoBehaviour
 {
     [Header("Корневая панель (включается/выключается)")]
@@ -20,13 +15,13 @@ public class RoundLeaderboardUI : MonoBehaviour
     [Header("Плашка лидера")]
     public Image leaderBannerBackground;
     public TMP_Text leaderText;
-    public Image leaderCapIcon;           // иконка колпака — красится в цвет лидера
+    public Image leaderCapIcon;
     public float pulseSpeed = 2.2f;
     public float pulseAmount = 0.04f;
 
     [Header("Таблица")]
-    public RectTransform rowsContainer;   // сюда добавляются строки
-    public TMP_FontAsset font;            // шрифт с кириллицей (необязательно)
+    public RectTransform rowsContainer;
+    public TMP_FontAsset font;
     public Sprite snowPanelSprite;
     public Sprite hatSprite;
     public int maxRows = 8;
@@ -34,13 +29,13 @@ public class RoundLeaderboardUI : MonoBehaviour
     public float fontSize = 44f;
 
     [Header("Кнопки")]
-    public Button replayButton;           // «Играть снова»
-    public Button nextButton;             // «Продолжить игру»
-    public Button lobbyButton;            // «В меню»
+    public Button replayButton;
+    public Button nextButton;
+    public Button lobbyButton;
 
     [Header("Поведение")]
     public bool showOnStart = false;
-    public int miniGameIndex = 0;         // 0 = взять GameManager.CurrentMiniGame
+    public int miniGameIndex = 0;
 
     private readonly List<GameObject> spawnedRows = new List<GameObject>();
     private int shownGame;
@@ -111,7 +106,6 @@ public class RoundLeaderboardUI : MonoBehaviour
         if (isShown) Refresh();
     }
 
-    /// <summary>Показать итоги мини-игры game (1..3). 0 — текущая мини-игра.</summary>
     public void Show(int game)
     {
         GameManager gm = GameManager.Instance;
@@ -157,7 +151,6 @@ public class RoundLeaderboardUI : MonoBehaviour
 
         if (titleText != null) titleText.text = "Итоги игры " + shownGame;
 
-        // --- Плашка лидера ---
         PlayerData leader = gm.GetCurrentLeader();
         if (leaderText != null)
         {
@@ -175,7 +168,6 @@ public class RoundLeaderboardUI : MonoBehaviour
         if (leaderBannerBackground != null)
             leaderBannerBackground.color = new Color(1f, 0.78f, 0.15f, 1f);
 
-        // --- Таблица ---
         foreach (GameObject row in spawnedRows)
         {
             if (row == null) continue;
@@ -290,7 +282,6 @@ public class RoundLeaderboardUI : MonoBehaviour
         return "очков";
     }
 
-    // --- Кнопки ---
     private void OnReplayClicked() => Navigate(GameManager.Instance.ReplayCurrentMiniGame);
     private void OnNextClicked() => Navigate(GameManager.Instance.LoadNextAfterMiniGame);
     private void OnLobbyClicked() => Navigate(GameManager.Instance.LoadLobby);

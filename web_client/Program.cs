@@ -1,5 +1,3 @@
-// Лёгкий мост: Unity (host) <-> телефоны игроков.
-// Запуск: dotnet run
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.NetworkInformation;
@@ -19,15 +17,14 @@ var builder = WebApplication.CreateBuilder(args);
 var cert = Hub.LoadOrCreateCert();
 builder.WebHost.ConfigureKestrel(o =>
 {
-    o.ListenAnyIP(port);                                   // http  — для Unity (ws://localhost:3000)
-    o.ListenAnyIP(httpsPort, l => l.UseHttps(cert));       // https — для телефонов (нужен для гироскопа)
+    o.ListenAnyIP(port);
+    o.ListenAnyIP(httpsPort, l => l.UseHttps(cert));
 });
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
 var app = builder.Build();
 
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(15) });
 
-// WebSocket на любом пути: ws://host:3000?role=host (Unity) или ?role=player&playerId=... (телефон)
 app.Use(async (ctx, next) =>
 {
     if (!ctx.WebSockets.IsWebSocketRequest) { await next(); return; }
@@ -46,13 +43,12 @@ app.UseStaticFiles(new StaticFileOptions
     OnPrepareResponse = c => c.Context.Response.Headers.CacheControl = "no-cache"
 });
 
-// Удобно для Unity: узнать IP для QR-кода
 app.MapGet("/info", (HttpContext c) =>
 {
     c.Response.Headers["Access-Control-Allow-Origin"] = "*";
     return Results.Json(new
     {
-        urls = Hub.LanUrls("https", httpsPort),      // для QR-кода (гироскоп работает только тут)
+        urls = Hub.LanUrls("https", httpsPort),
         httpUrls = Hub.LanUrls("http", port),
         port,
         httpsPort,
@@ -66,19 +62,25 @@ Console.WriteLine("\n🎄 Gnome controller запущен");
 Console.WriteLine($"   Unity (host):  ws://localhost:{port}?role=host");
 Console.WriteLine("   Игроки (QR):   " + string.Join("  |  ", Hub.LanUrls("https", httpsPort).DefaultIfEmpty($"https://<IP>:{httpsPort}")));
 Console.WriteLine("   Без гироскопа: " + string.Join("  |  ", Hub.LanUrls("http", port).DefaultIfEmpty($"http://<IP>:{port}")) + "\n");
+if (Environment.GetEnvironmentVariable("COLDGAME_STOP_ON_STDIN_CLOSE") == "1")
+{
+    _ = Task.Run(async () =>
+    {
+        await Console.In.ReadLineAsync();
+        app.Lifetime.StopApplication();
+    });
+}
 app.Run();
 
-// ---------------------------------------------------------------------------
 
 sealed class Player
 {
     public Conn? Conn;
-    public string? Join;   // последнее сообщение join (JSON) — для повтора, если Unity перезапустили
+    public string? Join;
     public bool Accepted;
     public bool Toy;
 }
 
-/// <summary>Обёртка над WebSocket: безопасная отправка из нескольких потоков и приём целого сообщения.</summary>
 sealed class Conn(WebSocket ws)
 {
     readonly SemaphoreSlim _sendLock = new(1, 1);
@@ -90,11 +92,10 @@ sealed class Conn(WebSocket ws)
         var bytes = Encoding.UTF8.GetBytes(text);
         await _sendLock.WaitAsync();
         try { await ws.SendAsync(bytes, WebSocketMessageType.Text, true, CancellationToken.None); }
-        catch { /* клиент пропал — закроется в цикле приёма */ }
+        catch { }
         finally { _sendLock.Release(); }
     }
 
-    /// <returns>Текст сообщения или null, если соединение закрыто.</returns>
     public async Task<string?> ReceiveAsync()
     {
         using var ms = new MemoryStream();
@@ -141,7 +142,6 @@ static class Hub
     static string HostStatus(bool connected) =>
         new JsonObject { ["type"] = "hostStatus", ["connected"] = connected }.ToJsonString();
 
-    // ---------- Unity ----------
     public static async Task RunHost(Conn c)
     {
         if (await c.ReceiveAsync() is not { } hello || !TryParse(hello, out var start) ||
@@ -247,7 +247,6 @@ static class Hub
         Console.WriteLine("[host] отключена");
     }
 
-    // ---------- Телефон ----------
     public static async Task RunPlayer(Conn c, string? id)
     {
         if (id is null || !IdRx.IsMatch(id)) id = "p_" + Guid.NewGuid().ToString("N")[..8];
@@ -275,7 +274,7 @@ static class Hub
             if (!TryParse(text, out var m)) continue;
 
             var type = Str(m["type"]);
-            var o = new JsonObject { ["type"] = type, ["playerId"] = id }; // playerId берём от соединения, а не от клиента
+            var o = new JsonObject { ["type"] = type, ["playerId"] = id };
 
             switch (type)
             {
@@ -335,7 +334,6 @@ static class Hub
         await leave;
     }
 
-    // ---------- утилиты ----------
     public static List<string> LanIps() =>
         NetworkInterface.GetAllNetworkInterfaces()
             .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
@@ -347,7 +345,6 @@ static class Hub
     public static IEnumerable<string> LanUrls(string scheme, int port) =>
         LanIps().Select(ip => $"{scheme}://{ip}:{port}");
 
-    /// <summary>Самоподписанный сертификат на все IP компьютера. Хранится в cert-xxxx.pfx рядом с программой.</summary>
     public static X509Certificate2 LoadOrCreateCert()
     {
         var ips = LanIps();
@@ -360,7 +357,7 @@ static class Hub
         else
         {
             pfx = MakeCertPfx(ips);
-            try { File.WriteAllBytes(file, pfx); } catch { /* не страшно: сделаем новый при следующем запуске */ }
+            try { File.WriteAllBytes(file, pfx); } catch { }
         }
         return X509CertificateLoader.LoadPkcs12(pfx, null, X509KeyStorageFlags.Exportable);
     }

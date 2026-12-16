@@ -264,7 +264,6 @@ public class MiniGame1Manager : MonoBehaviour
             runner.transform.localScale = Vector3.one * runnerVisualScale;
             if (!runner.TryGetComponent(out SortingGroup group))
                 group = runner.gameObject.AddComponent<SortingGroup>();
-            // Сохраняем внутренний порядок спрайтов, но сортируем гнома целиком по дорожке.
             group.sortingOrder = 1 + (participants.Count - 1 - i) * 20;
             runner.Initialize(player, boxSprite, boxesCount, finishPoint.position.x, i * 1.731f);
             runners.Add(runner);

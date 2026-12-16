@@ -164,7 +164,6 @@ public class GameManager : MonoBehaviour
     }
 
 
-    // Игроки
 
 
   
@@ -245,7 +244,6 @@ public class GameManager : MonoBehaviour
         return ColorUtility.TryParseHtmlString(hex, out c) ? hex.ToUpperInvariant() : null;
     }
 
-    // Очки
     public void AddRoundScore(string playerId, int game, int points)
     {
         PlayerData p = GetPlayer(playerId);
@@ -280,8 +278,6 @@ public class GameManager : MonoBehaviour
 
     public PlayerData GetCurrentLeader()
     {
-        // Если игроки уже подключились, лидер определяется даже при нулевом счёте
-        // При равенстве очков порядок стабилизируется по имени в GetOverallRanking()
         return GetOverallRanking().FirstOrDefault();
     }
     public void ResetAllScores()
@@ -304,7 +300,6 @@ public class GameManager : MonoBehaviour
         if (OnScoresChanged != null) OnScoresChanged();
     }
 
-    // Переключение сцен
  
     public void LoadScene(string sceneName)
     {

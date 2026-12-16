@@ -2,7 +2,6 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-/// <summary>Экран заставки (TitleScene).</summary>
 public class TitleScreenUI : MonoBehaviour
 {
     [Header("Тексты")]
@@ -10,8 +9,8 @@ public class TitleScreenUI : MonoBehaviour
     public TMP_Text subtitleText;
 
     [Header("Кнопки")]
-    public Button startAdventureButton;   // «Начать приключение»
-    public Button skipToLobbyButton;      // «Сразу в лобби (пропустить пролог)»
+    public Button startAdventureButton;
+    public Button skipToLobbyButton;
 
     [Header("Анимация")]
     public bool pulseStartButton = true;
