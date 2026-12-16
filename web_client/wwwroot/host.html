@@ -108,11 +108,12 @@
     <script type="module">
 // @ts-nocheck
 const MODES = ['lobby','game1','game2','game3'];
+const unitySession = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
 const players = new Map();
-let ws, curMode = null;
+let ws, ready = false, curMode = null;
 const $ = s => document.querySelector(s);
 
-function send(o){ if (ws && ws.readyState === 1) { ws.send(JSON.stringify(o)); log('→ ' + JSON.stringify(o)); } }
+function send(o){ if (ready && ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify(o)); log('→ ' + JSON.stringify(o)); } }
 function log(t){
           const el = $('#log'), stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 20;
           el.textContent += new Date().toLocaleTimeString() + '  ' + t + '\n';
@@ -156,16 +157,25 @@ function render(){
 
 function connect(){
           ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/?role=host');
-          ws.onopen = () => { $('#status').textContent = 'подключён'; $('#status').className = 'ok'; log('подключено как host'); };
-          ws.onclose = () => { $('#status').textContent = 'нет связи'; $('#status').className = ''; setTimeout(connect, 1000); };
+          ws.onopen = () => ws.send(JSON.stringify({ type: 'startSession', unitySession }));
+          ws.onclose = () => { ready = false; $('#status').textContent = 'нет связи'; $('#status').className = ''; setTimeout(connect, 1000); };
           ws.onmessage = e => {
             log('← ' + e.data);
             let m; try { m = JSON.parse(e.data); } catch { return; }
+            if (m.type === 'sessionReady') {
+              ready = true;
+              $('#status').textContent = 'подключён';
+              $('#status').className = 'ok';
+              return;
+            }
             if (!m.playerId) return;
             const p = players.get(m.playerId) || { online: true };
             players.set(m.playerId, p);
             switch (m.type) {
-              case 'join': p.name = m.name; p.color = m.color; p.online = true; break;
+              case 'join':
+                p.name = m.name; p.color = m.color; p.online = true;
+                send({ type: 'playerJoinResult', playerId: m.playerId, accepted: true });
+                break;
               case 'leave': p.online = false; break;
               case 'answer': p.answer = m.answerIndex; break;
               case 'tilt': p.tilt = m.value; break;

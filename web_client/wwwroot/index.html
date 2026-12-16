@@ -141,14 +141,16 @@
 
         .colors {
             display: grid;
-            grid-template-columns: repeat(4,1fr);
-            gap: 2.4vmin 3vmin;
+            grid-template-columns: repeat(5,minmax(0,1fr));
+            width: min(100%,348px);
+            gap: min(3vmin,12px);
             justify-items: center
         }
 
         .dot {
-            width: min(13vmin,60px);
-            height: min(13vmin,60px);
+            width: min(100%,13vmin,60px);
+            aspect-ratio: 1;
+            padding: 0;
             border-radius: 50%;
             border: 4px solid transparent;
             box-shadow: 0 4px 0 rgba(0,0,0,.28)
@@ -450,7 +452,10 @@
 </head>
 <body>
     <canvas id="snow"></canvas>
-    <div id="offline" hidden>Нет связи с игрой, переподключаюсь…</div>
+    <div id="offline" hidden>
+        <span id="offlineText">Нет связи с игрой, переподключаюсь…</span>
+        <button class="link" id="takeControl" hidden>Подключиться здесь</button>
+    </div>
     <a id="secureLink" hidden>🔒 Открыть по https (нужно для гироскопа)</a>
     <div id="result"></div>
     <div id="rotate"><b>📱</b>Поверни телефон горизонтально<br><small style="opacity:.7;font-size:15px">Если не поворачивается — выключи блокировку ориентации</small></div>
@@ -476,7 +481,7 @@
     <section class="screen" id="lobby">
         <svg class="hat" id="hatLobby" viewBox="0 0 100 100"></svg>
         <div class="lcol">
-            <h1>Смотри на большой экран!</h1>
+            <h1 id="lobbyStatus">Смотри на большой экран!</h1>
             <div class="name" id="lobbyName"></div>
             <button class="link" id="resetBtn">Это не я</button>
         </div>
@@ -518,17 +523,39 @@
 // @ts-nocheck
 'use strict';
 const $ = s => document.querySelector(s);
-const MODES = ['lobby','game1','game2','game3'];
-const COLORS = ['#FF3B30','#FF9500','#FFCC00','#34C759','#00C7BE','#007AFF','#AF52DE','#FF2D92'];
+const MODES = ['waiting','lobby','game1','game2','game3'];
+const DEFAULT_COLOR = '#FF3B30';
+const COLORS = [
+          { value: '#007AFF', label: 'Синий' },
+          { value: DEFAULT_COLOR, label: 'Красный' },
+          { value: '#FFCC00', label: 'Жёлтый' },
+          { value: '#FF2D92', label: 'Розовый' },
+          { value: '#34C759', label: 'Зелёный' }
+];
 
 // ---------- профиль ----------
 let me = {};
 try { me = JSON.parse(localStorage.getItem('gnome')) || {}; } catch (e) {}
-if (!me.id) me.id = 'p_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+const validPlayerId = id => typeof id === 'string' && /^p_[a-z0-9]{1,38}$/.test(id);
+// На одном адресе HTTP и HTTPS имеют общий cookie, но отдельные профили в localStorage.
+const sharedId = document.cookie.match(/(?:^|;\s*)coldcodePlayer=([^;]+)/)?.[1];
+const transfer = new URLSearchParams(location.hash.slice(1));
+const transferredId = location.protocol === 'https:' ? transfer.get('gnomePlayer') : null;
+if (validPlayerId(transferredId)) {
+          me = { id: transferredId, name: (transfer.get('name') || '').slice(0, 16), color: transfer.get('color') };
+          me.joined = Boolean(me.name);
+          history.replaceState(null, '', location.pathname + location.search);
+} else if (validPlayerId(sharedId) && me.id !== sharedId) {
+          me = { ...me, id: sharedId, joined: false };
+} else if (!validPlayerId(me.id)) {
+          me = { ...me, joined: false, id: 'p_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4) };
+}
+document.cookie = 'coldcodePlayer=' + me.id + '; Path=/; Max-Age=31536000; SameSite=Lax';
 const save = () => { try { localStorage.setItem('gnome', JSON.stringify(me)); } catch (e) {} };
+const savedColor = typeof me.color === 'string' ? me.color.toUpperCase() : '';
+me.color = COLORS.some(({ value }) => value === savedColor) ? savedColor : DEFAULT_COLOR;
 save();
-if (!me.color) me.color = COLORS[0];
-const state = { mode: 'lobby', toy: false };
+const state = { mode: 'lobby', toy: false, hostConnected: false, accepted: false };
 
 // ---------- колпак ----------
 const hat = c => `<path d="M50 8 L82 72 H18 Z" fill="${c}"/><path d="M50 8 L82 72 H58 Z" fill="#000" opacity=".16"/>
@@ -536,32 +563,64 @@ const hat = c => `<path d="M50 8 L82 72 H18 Z" fill="${c}"/><path d="M50 8 L82 7
 const setHat = (el, c) => el.innerHTML = hat(c);
 
 // ---------- WebSocket ----------
-let ws, wsOpen = false;
-function send(o) { if (wsOpen) ws.send(JSON.stringify(Object.assign({}, o, { playerId: me.id }))); }
+let ws;
+function send(message) {
+          if (ws?.readyState !== WebSocket.OPEN) return false;
+          ws.send(JSON.stringify(message));
+          return true;
+}
 const sendJoin = () => send({ type: 'join', name: me.name, color: me.color });
+const canPlay = () => me.joined && state.hostConnected && state.accepted;
+const sendInput = message => canPlay() && send(message);
 function connect() {
           ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/?role=player&playerId=' + encodeURIComponent(me.id));
-          ws.onopen = () => { wsOpen = true; $('#offline').hidden = true; if (me.joined) sendJoin(); };
-          ws.onclose = () => { wsOpen = false; $('#offline').hidden = false; setTimeout(connect, 1000); };
+          ws.onopen = () => { $('#offline').hidden = true; if (me.joined) sendJoin(); };
+          ws.onclose = e => {
+            state.hostConnected = state.accepted = false;
+            enterMode();
+            const duplicate = e.reason === 'duplicate';
+            $('#offlineText').textContent = duplicate ? 'Геймпад подключён в другой вкладке. ' : 'Нет связи с игрой, переподключаюсь…';
+            $('#takeControl').hidden = !duplicate;
+            $('#offline').hidden = false;
+            if (!duplicate) setTimeout(connect, 1000);
+          };
           ws.onmessage = e => {
             let m; try { m = JSON.parse(e.data); } catch (_) { return; }
-            if (m.type === 'setMode' && MODES.includes(m.mode)) { state.mode = m.mode; state.toy = false; enterMode(); }
+            if (m.type === 'hostStatus') {
+              state.hostConnected = m.connected === true;
+              state.accepted = false;
+              enterMode();
+            } else if (m.type === 'playerJoinResult' && m.playerId === me.id && me.joined) {
+              state.accepted = m.accepted === true;
+              if (!state.accepted) {
+                me.joined = false;
+                save();
+                $('#err').textContent = 'Игра не приняла игрока. Проверь, есть ли место в лобби.';
+              }
+              render();
+            } else if (m.type === 'setMode' && MODES.includes(m.mode)) { state.mode = m.mode; state.toy = false; enterMode(); }
             else if (m.type === 'setPlayerMode' && m.playerId === me.id) { state.toy = m.mode === 'toy'; render(); }
             else if (m.type === 'answerResult' && m.playerId === me.id && state.mode === 'game1') showResult(m);
           };
 }
+$('#takeControl').onclick = () => { $('#takeControl').hidden = true; connect(); };
 
 // ---------- экраны ----------
 function render() {
-          const name = !me.joined ? 'login' : state.mode;
+          const mode = canPlay() && state.mode !== 'waiting' ? state.mode : 'lobby';
+          const name = me.joined ? mode : 'login';
           document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === name));
+          $('#lobbyStatus').textContent = !state.hostConnected ? 'Ждём подключения игры' :
+            state.accepted ? 'Смотри на большой экран!' : 'Ждём подтверждения от игры';
           const c = $('#climb');
           c.classList.toggle('toy', state.toy);
           c.textContent = state.toy ? '✨ Подсветить соперника!' : '⬆️ ЛЕЗТЬ ВВЕРХ!';
 }
 function enterMode() { // сброс управления при каждом setMode (в т.ч. повторном того же режима)
+          clearTimeout(releaseTimer.tilt);
+          clearTimeout(releaseTimer.fly);
           input.btn.tilt = input.btn.fly = 0; input.gyro.tilt = input.gyro.fly = 0; input.base = null;
-          last.tilt = last.fly = 0;
+          last.tilt = last.fly = null;
           document.querySelectorAll('.down').forEach(b => b.classList.remove('down'));
           document.querySelectorAll('.answers button').forEach(b => b.classList.remove('sel', 'ok', 'bad'));
           $('#answers').classList.remove('picked');
@@ -571,14 +630,20 @@ function enterMode() { // сброс управления при каждом se
 
 // ---------- вход ----------
 const colorsEl = $('#colors');
-COLORS.forEach(c => {
+COLORS.forEach(({ value, label }) => {
           const b = document.createElement('button');
-          b.className = 'dot'; b.style.background = c; b.setAttribute('aria-label', c);
-          b.onclick = () => { me.color = c; paintColors(); };
+          b.className = 'dot';
+          b.style.background = value;
+          b.setAttribute('aria-label', label);
+          b.onclick = () => { me.color = value; paintColors(); };
           colorsEl.appendChild(b);
 });
 function paintColors() {
-          [...colorsEl.children].forEach((b, i) => b.classList.toggle('sel', COLORS[i] === me.color));
+          [...colorsEl.children].forEach((b, i) => {
+            const selected = COLORS[i].value === me.color;
+            b.classList.toggle('sel', selected);
+            b.setAttribute('aria-pressed', String(selected));
+          });
           setHat($('#hatPreview'), me.color);
 }
 $('#name').value = me.name || '';
@@ -586,11 +651,12 @@ paintColors();
 $('#goBtn').onclick = () => {
           const n = $('#name').value.trim();
           if (!n) { $('#err').textContent = 'Введи имя'; return; }
-          if (!wsOpen) { $('#err').textContent = 'Нет связи с игрой, подожди секунду'; return; }
+          if (ws?.readyState !== WebSocket.OPEN) { $('#err').textContent = 'Нет связи с игрой, подожди секунду'; return; }
+          $('#err').textContent = '';
           me.name = n; me.joined = true; save();
           sendJoin(); showLobbyInfo(); render();
 };
-$('#resetBtn').onclick = () => { me.joined = false; save(); render(); };
+$('#resetBtn').onclick = () => { me.joined = state.accepted = false; save(); render(); };
 const showLobbyInfo = () => { $('#lobbyName').textContent = me.name; setHat($('#hatLobby'), me.color); };
 
 // ---------- игра 1: ответы ----------
@@ -599,10 +665,9 @@ const showLobbyInfo = () => { $('#lobbyName').textContent = me.name; setHat($('#
           b.className = 'a' + i; b.textContent = l;
           b.onpointerdown = e => {
             e.preventDefault();
-            if (locked) return; // после результата менять ответ нельзя
+            if (locked || !sendInput({ type: 'answer', answerIndex: i })) return;
             document.querySelectorAll('.answers button').forEach(x => x.classList.toggle('sel', x === b));
             $('#answers').classList.add('picked');
-            send({ type: 'answer', answerIndex: i });
             buzz(25);
           };
           $('#answers').appendChild(b);
@@ -630,29 +695,61 @@ function showResult(m) {
 // ---------- игра 2 ----------
 $('#climb').onpointerdown = e => {
           e.preventDefault();
+          if (!sendInput({ type: state.toy ? 'sabotage' : 'climb' })) return;
           e.currentTarget.classList.add('down');
-          send({ type: state.toy ? 'sabotage' : 'climb' });
           buzz(12);
 };
 ['pointerup','pointercancel','pointerleave'].forEach(ev => $('#climb').addEventListener(ev, e => e.currentTarget.classList.remove('down')));
 
 // ---------- управление: кнопки + датчики ----------
 const input = { btn: { tilt: 0, fly: 0 }, gyro: { tilt: 0, fly: 0 }, base: null };
-const last = { tilt: 0, fly: 0 };
+const last = { tilt: null, fly: null };
+const releaseTimer = { tilt: null, fly: null };
+const minTapMs = 90;
 document.querySelectorAll('[data-hold]').forEach(b => {
           const k = b.dataset.hold, v = Number(b.dataset.v);
-          b.onpointerdown = e => { e.preventDefault(); input.btn[k] = v; b.classList.add('down'); buzz(10); };
-          const up = () => { if (input.btn[k] === v) input.btn[k] = 0; b.classList.remove('down'); };
+          let pointerId, pressedAt;
+          b.onpointerdown = e => {
+            e.preventDefault();
+            if (!canPlay()) return;
+            pointerId = e.pointerId;
+            pressedAt = performance.now();
+            clearTimeout(releaseTimer[k]);
+            input.btn[k] = v;
+            updateAxis(k, true);
+            b.classList.add('down');
+            buzz(10);
+          };
+          const up = e => {
+            if (pointerId !== e.pointerId) return;
+            pointerId = undefined;
+            b.classList.remove('down');
+            if (input.btn[k] !== v) return;
+
+            const release = () => {
+              input.btn[k] = 0;
+              updateAxis(k, true);
+            };
+            const delay = minTapMs - (performance.now() - pressedAt);
+            if (e.type === 'pointerup' && delay > 0) releaseTimer[k] = setTimeout(release, delay);
+            else release();
+          };
           ['pointerup','pointercancel','pointerleave'].forEach(ev => b.addEventListener(ev, up));
 });
-// отправка ~20 раз/сек и только при изменении
-setInterval(() => {
-          const kind = state.mode === 'game1' ? 'tilt' : state.mode === 'game3' ? 'fly' : null;
-          if (!kind || !me.joined) return;
+function updateAxis(kind, immediate = false) {
+          if (!canPlay()) return;
           const v = input.btn[kind] !== 0 ? input.btn[kind] : input.gyro[kind];
           const r = Math.round(v * 100) / 100;
           document.querySelectorAll('.screen.active .meter i').forEach(i => i.style.left = ((r + 1) / 2 * 100) + '%');
-          if (Math.abs(r - last[kind]) >= 0.02 || (r === 0 && last[kind] !== 0)) { last[kind] = r; send({ type: kind, value: r }); }
+          const previous = last[kind];
+          const threshold = immediate || r === 0 ? 0 : 0.02;
+          if (r === previous || (previous !== null && Math.abs(r - previous) < threshold)) return;
+          if (sendInput({ type: kind, value: r })) last[kind] = r;
+}
+// Замеры гироскопа отправляем с ограничением частоты, кнопки — сразу.
+setInterval(() => {
+          if (state.mode === 'game1') updateAxis('tilt');
+          if (state.mode === 'game3') updateAxis('fly');
 }, 50);
 
 // Гироскоп считаем по вектору «куда вниз» (devicemotion) в координатах экрана — работает в любой ориентации.
@@ -731,8 +828,17 @@ document.addEventListener('pointerdown', () => {
 // на http предлагаем перейти на https (гироскоп работает только там)
 if (location.protocol === 'http:') {
           fetch('/info').then(r => r.json()).then(i => {
-            const u = (i.urls || []).find(x => x.includes(location.hostname));
-            if (u) { const a = $('#secureLink'); a.href = u; a.hidden = false; }
+            if (!i.httpsPort) return;
+            const url = new URL(location.href);
+            url.protocol = 'https:';
+            url.port = i.httpsPort;
+            const link = $('#secureLink');
+            link.href = url.href;
+            link.hidden = false;
+            link.onclick = () => {
+              url.hash = new URLSearchParams({ gnomePlayer: me.id, name: me.joined ? me.name : '', color: me.color });
+              link.href = url.href;
+            };
           }).catch(() => {});
 }
 

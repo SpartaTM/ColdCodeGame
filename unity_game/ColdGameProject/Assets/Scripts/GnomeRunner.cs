@@ -69,6 +69,8 @@ public class GnomeRunner : MonoBehaviour
     private Vector3 rightFootStartPos;
     private Vector3 leftHandStartPos;
     private Vector3 rightHandStartPos;
+    private Vector3 leftHandStartScale;
+    private Vector3 rightHandStartScale;
     private Quaternion leftHandStartRot;
     private Quaternion rightHandStartRot;
 
@@ -103,11 +105,13 @@ public class GnomeRunner : MonoBehaviour
         if (leftHand != null)
         {
             leftHandStartPos = leftHand.localPosition;
+            leftHandStartScale = leftHand.localScale;
             leftHandStartRot = leftHand.localRotation;
         }
         if (rightHand != null)
         {
             rightHandStartPos = rightHand.localPosition;
+            rightHandStartScale = rightHand.localScale;
             rightHandStartRot = rightHand.localRotation;
         }
     }
@@ -237,8 +241,10 @@ public class GnomeRunner : MonoBehaviour
         }
 
         if (bodyRenderer != null && parts.body != null) bodyRenderer.sprite = parts.body;
-        ApplyPart(leftHand, parts.leftHand);
-        ApplyPart(rightHand, parts.rightHand);
+        ApplyPart(leftHand, parts.rightHand);
+        ApplyPart(rightHand, parts.leftHand);
+        if (leftHand != null) SetHorizontalFlip(leftHand, leftHandStartScale);
+        if (rightHand != null) SetHorizontalFlip(rightHand, rightHandStartScale);
         ApplyPart(leftFoot, parts.leftFoot);
         ApplyPart(rightFoot, parts.rightFoot);
     }
@@ -247,6 +253,11 @@ public class GnomeRunner : MonoBehaviour
     {
         if (part != null && sprite != null && part.TryGetComponent(out SpriteRenderer renderer))
             renderer.sprite = sprite;
+    }
+
+    private static void SetHorizontalFlip(Transform hand, Vector3 startScale)
+    {
+        hand.localScale = new Vector3(-Mathf.Abs(startScale.x), startScale.y, startScale.z);
     }
 
     public void SetBalanceInput(float value)

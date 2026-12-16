@@ -214,6 +214,7 @@ public class MiniGame2Manager : MonoBehaviour
         float leaderY = startPoint.position.y;
         foreach (Climber climber in climbers)
         {
+            if (climber.place > 0) continue;
             climber.visualHeight = Mathf.MoveTowards(climber.visualHeight, climber.height, 0.24f * Time.unscaledDeltaTime);
             PlaceClimber(climber);
             leaderY = Mathf.Max(leaderY, climber.root.position.y);
@@ -293,7 +294,6 @@ public class MiniGame2Manager : MonoBehaviour
     {
         if (!playing || climber.Resolved || now >= roundEnd) return;
         AdvancePhase(now);
-        if (phase == EyePhase.Warning) return;
         if (phase == EyePhase.Red)
         {
             climber.isToy = true;
@@ -313,6 +313,8 @@ public class MiniGame2Manager : MonoBehaviour
         if (climber.height >= 1f)
         {
             climber.place = ++arrivals;
+            climber.visualHeight = 1f;
+            climber.pose.gameObject.SetActive(false);
             network.SendPlayerMode(climber.player.playerId, "finished");
             statusText.text = $"{climber.player.name} добрался до окна! Место: {climber.place}";
             ResolveClimber();
