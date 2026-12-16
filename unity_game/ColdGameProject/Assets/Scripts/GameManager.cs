@@ -110,8 +110,10 @@ public class GameManager : MonoBehaviour
     };
 
     [SerializeField] private List<PlayerData> players = new List<PlayerData>();
+    private readonly List<PlayerData> frozenOrnaments = new List<PlayerData>();
 
     public IReadOnlyList<PlayerData> Players { get { return players; } }
+    public IReadOnlyList<PlayerData> FrozenOrnaments { get { return frozenOrnaments; } }
     public const int MaxPlayers = 4;
     public bool IsLobbyFull => players.Count >= MaxPlayers;
 
@@ -208,6 +210,7 @@ public class GameManager : MonoBehaviour
     public void ClearPlayers()
     {
         players.Clear();
+        frozenOrnaments.Clear();
         if (OnPlayersChanged != null) OnPlayersChanged();
         if (OnScoresChanged != null) OnScoresChanged();
     }
@@ -217,6 +220,19 @@ public class GameManager : MonoBehaviour
         PlayerData p = GetPlayer(playerId);
         if (p == null) return;
         p.wasTurnedIntoToy = value;
+        if (value)
+        {
+            if (!frozenOrnaments.Contains(p)) frozenOrnaments.Add(p);
+        }
+        else frozenOrnaments.Remove(p);
+        if (OnScoresChanged != null) OnScoresChanged();
+    }
+
+    public void ClearFrozenOrnaments()
+    {
+        foreach (PlayerData player in frozenOrnaments)
+            if (player != null) player.wasTurnedIntoToy = false;
+        frozenOrnaments.Clear();
         if (OnScoresChanged != null) OnScoresChanged();
     }
 
@@ -316,12 +332,14 @@ public class GameManager : MonoBehaviour
                 return;
         }
         CurrentMiniGame = game;
+        if (game == 2) ClearFrozenOrnaments();
         ResetGameScores(game);
         LoadScene(sceneName);
     }
 
     public void StartNewGame()
     {
+        ClearFrozenOrnaments();
         ResetAllScores();
         LoadMiniGame(1);
     }

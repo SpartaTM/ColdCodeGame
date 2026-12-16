@@ -2748,7 +2748,7 @@ MonoBehaviour:
   yellow:
     body: {fileID: 21300000, guid: 3ee506f7edb84aa4a4b475978bb14e77, type: 3}
     boot: {fileID: 21300000, guid: ad07a176b9f943d182c59c47113e165c, type: 3}
-  ornamentSprite: {fileID: 21300000, guid: 2a179e5e22014e0b8692d3e30a35fadf, type: 3}
+  ornamentPrefab: {fileID: 100000, guid: 20eee9f407f44d6991dc8200a852d28a, type: 3}
   spriteMaterial: {fileID: 2100000, guid: 9dfc825aed78fcd4ba02077103263b40, type: 2}
   eyeImage: {fileID: 200000143}
   closedEye: {fileID: 21300000, guid: 9918f8de7388417a818bb7dcda33d943, type: 3}

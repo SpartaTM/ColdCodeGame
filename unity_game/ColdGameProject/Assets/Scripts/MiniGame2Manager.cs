@@ -30,7 +30,7 @@ public class MiniGame2Manager : MonoBehaviour
     [SerializeField] private ClimberArt pink;
     [SerializeField] private ClimberArt red;
     [SerializeField] private ClimberArt yellow;
-    [SerializeField] private Sprite ornamentSprite;
+    [SerializeField] private GameObject ornamentPrefab;
     [SerializeField] private Material spriteMaterial;
 
     [Header("Фазы глаза")]
@@ -61,7 +61,9 @@ public class MiniGame2Manager : MonoBehaviour
         public Transform pose;
         public SpriteRenderer body;
         public SpriteRenderer boot;
-        public SpriteRenderer ornament;
+        public Transform ornamentRoot;
+        public SpriteRenderer ornamentBase;
+        public SpriteRenderer ornamentHat;
         public float lane;
         public float width;
         public float height;
@@ -146,13 +148,21 @@ public class MiniGame2Manager : MonoBehaviour
             pose = pose,
             body = MakeRenderer(pose, "Body", art.body, 12),
             boot = MakeRenderer(pose, "Boot", art.boot, 13),
-            ornament = MakeRenderer(root, "Ornament", ornamentSprite, 14),
             lane = ((index + 0.5f) / count) - 0.5f,
             width = Mathf.Min(1.02f, laneWidth / count * 0.8f)
         };
-        climber.ornament.color = player.GetColor();
-        climber.ornament.transform.localScale = Vector3.one * 0.55f;
-        climber.ornament.enabled = false;
+        GameObject ornament = ornamentPrefab != null
+            ? Instantiate(ornamentPrefab, root)
+            : CreateFallbackOrnament(root);
+        ornament.name = "GnomeOrnament";
+        climber.ornamentRoot = ornament.transform;
+        climber.ornamentBase = ornament.transform.Find("OrnamentBase")?.GetComponent<SpriteRenderer>();
+        climber.ornamentHat = ornament.transform.Find("OrnamentHat")?.GetComponent<SpriteRenderer>();
+        if (climber.ornamentHat != null)
+        {
+            climber.ornamentHat.color = player.GetColor();
+        }
+        ornament.SetActive(false);
         climbers.Add(climber);
         byId.Add(player.playerId, climber);
         GameManager.Instance.SetTurnedIntoToy(player.playerId, false);
@@ -167,6 +177,13 @@ public class MiniGame2Manager : MonoBehaviour
         renderer.sharedMaterial = spriteMaterial;
         renderer.sortingOrder = order;
         return renderer;
+    }
+
+    private GameObject CreateFallbackOrnament(Transform parent)
+    {
+        var fallback = new GameObject("GnomeOrnament");
+        fallback.transform.SetParent(parent, false);
+        return fallback;
     }
 
     private ClimberArt GetArt(Color color)
@@ -237,8 +254,11 @@ public class MiniGame2Manager : MonoBehaviour
 
         if (climber.isToy)
         {
-            float ornamentWidth = Mathf.Min(0.7f, Mathf.Lerp(laneWidth, windowWidth, approach) / climbers.Count * 0.8f);
-            climber.ornament.transform.localScale = Vector3.one * (ornamentWidth / ornamentSprite.bounds.size.x);
+            if (climber.ornamentBase != null && climber.ornamentBase.sprite != null)
+            {
+                float ornamentWidth = Mathf.Min(0.7f, Mathf.Lerp(laneWidth, windowWidth, approach) / climbers.Count * 0.8f);
+                climber.ornamentRoot.localScale = Vector3.one * (ornamentWidth / climber.ornamentBase.sprite.bounds.size.x);
+            }
             return;
         }
 
@@ -299,7 +319,7 @@ public class MiniGame2Manager : MonoBehaviour
             climber.isToy = true;
             climber.visualHeight = climber.height;
             climber.pose.gameObject.SetActive(false);
-            climber.ornament.enabled = true;
+            climber.ornamentRoot.gameObject.SetActive(true);
             GameManager.Instance.SetTurnedIntoToy(climber.player.playerId, true);
             network.SendPlayerMode(climber.player.playerId, "toy");
             statusText.text = $"{climber.player.name} теперь ёлочная игрушка!";

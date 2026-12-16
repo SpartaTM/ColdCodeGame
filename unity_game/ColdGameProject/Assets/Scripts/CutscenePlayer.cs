@@ -29,6 +29,10 @@ public class CutscenePlayer : MonoBehaviour
     [SerializeField] private Image leftActor;
     [SerializeField] private Image rightActor;
     [SerializeField] private Button skipButton;
+    [Header("Final ornaments")]
+    [SerializeField] private Transform finalOrnamentsRoot;
+    [SerializeField] private Sprite ornamentBaseSprite;
+    [SerializeField] private Sprite ornamentHatSprite;
 
     [Header("Transitions")]
     [SerializeField] private string nextSceneName;
@@ -85,7 +89,8 @@ public class CutscenePlayer : MonoBehaviour
                 textGroup.alpha = 0f;
             yield return ShowIllustration(slides[i], i > 0);
 
-            slideText.text = slides[i].text ?? string.Empty;
+            bool isFinalSlide = i == slides.Length - 1;
+            slideText.text = isFinalSlide ? BuildFinalSlideText(slides[i].text) : (slides[i].text ?? string.Empty);
             slideText.maxVisibleCharacters = 0;
             slideText.ForceMeshUpdate();
 
@@ -101,6 +106,60 @@ public class CutscenePlayer : MonoBehaviour
         }
 
         LoadNextScene();
+    }
+
+    private string BuildFinalSlideText(string defaultText)
+    {
+        if (finalOrnamentsRoot == null || !GameManager.HasInstance)
+            return defaultText ?? string.Empty;
+
+        var players = GameManager.Instance.FrozenOrnaments;
+        finalOrnamentsRoot.gameObject.SetActive(players.Count > 0);
+        if (players.Count == 0)
+            return "Все гномы успешно выбрались через окно! Санта никого не заберёт.";
+
+        BuildOrnamentIcons(players);
+        var names = new System.Text.StringBuilder();
+        for (int i = 0; i < players.Count; i++)
+        {
+            if (i > 0) names.Append(", ");
+            names.Append(string.IsNullOrWhiteSpace(players[i].name) ? "Гном" : players[i].name);
+        }
+        string noun = players.Count == 1 ? "гном" : "гнома";
+        return $"Игрушками стали: {players.Count} {noun}\n{names}\nСанта заберёт их после Рождества.";
+    }
+
+    private void BuildOrnamentIcons(System.Collections.Generic.IReadOnlyList<PlayerData> players)
+    {
+        if (finalOrnamentsRoot == null) return;
+        for (int i = finalOrnamentsRoot.childCount - 1; i >= 0; i--)
+            Destroy(finalOrnamentsRoot.GetChild(i).gameObject);
+
+        float spacing = 150f;
+        float start = -(players.Count - 1) * spacing * 0.5f;
+        for (int i = 0; i < players.Count; i++)
+        {
+            var icon = new GameObject("FrozenOrnament_" + (i + 1), typeof(RectTransform));
+            icon.transform.SetParent(finalOrnamentsRoot, false);
+            var baseImage = icon.AddComponent<Image>();
+            baseImage.sprite = ornamentBaseSprite;
+            baseImage.preserveAspect = true;
+            var rect = (RectTransform)icon.transform;
+            rect.anchoredPosition = new Vector2(start + i * spacing, 0f);
+            rect.sizeDelta = new Vector2(128f, 144f);
+
+            var hatObject = new GameObject("OrnamentHat", typeof(RectTransform));
+            hatObject.transform.SetParent(icon.transform, false);
+            var hat = hatObject.AddComponent<Image>();
+            hat.sprite = ornamentHatSprite;
+            hat.preserveAspect = true;
+            hat.color = players[i].GetColor();
+            var hatRect = (RectTransform)hatObject.transform;
+            hatRect.anchorMin = Vector2.zero;
+            hatRect.anchorMax = Vector2.one;
+            hatRect.offsetMin = Vector2.zero;
+            hatRect.offsetMax = Vector2.zero;
+        }
     }
 
     private IEnumerator ShowIllustration(CutsceneSlide slide, bool fadeOutPrevious)

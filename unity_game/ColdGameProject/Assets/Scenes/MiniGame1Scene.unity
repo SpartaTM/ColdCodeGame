@@ -2162,7 +2162,6 @@ MonoBehaviour:
   startPoint: {fileID: 971875138}
   finishPoint: {fileID: 349571205}
   laneSpacing: 0.85
-  startStagger: 1.95
   runnerVisualScale: 0.16
   stepDistance: 2
   minPlayers: 2

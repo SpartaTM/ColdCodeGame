@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.Text;
 using TMPro;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -13,7 +14,6 @@ public class MiniGame1Manager : MonoBehaviour
     [SerializeField] private Transform startPoint;
     [SerializeField] private Transform finishPoint;
     [SerializeField, Min(0.1f)] private float laneSpacing = 0.85f;
-    [SerializeField, Min(0f)] private float startStagger = 1.95f;
     [SerializeField, Min(0.01f)] private float runnerVisualScale = 0.16f;
     [SerializeField, Min(0.1f)] private float stepDistance = 2f;
     [SerializeField, Min(2)] private int minPlayers = 2;
@@ -58,6 +58,9 @@ public class MiniGame1Manager : MonoBehaviour
     private readonly Dictionary<string, GnomeRunner> runnersByPlayerId = new Dictionary<string, GnomeRunner>();
     private readonly HashSet<string> waitingForAnswers = new HashSet<string>();
     private readonly List<QuizQuestion> questions = new List<QuizQuestion>();
+    private readonly List<int> answerOrder = new List<int>(4);
+    private static readonly HashSet<string> UsedQuestionIds = new HashSet<string>();
+    private const string UsedQuestionsPreferenceKey = "MiniGame1.UsedQuizQuestionIds";
 
     private NetworkManager networkManager;
     private QuizQuestion currentQuestion;
@@ -73,6 +76,7 @@ public class MiniGame1Manager : MonoBehaviour
     private bool roundStarted;
     private bool roundFinished;
     private bool questionOpen;
+    private int displayedCorrectAnswerIndex;
 
     public int TotalDeliveredBoxes { get { return totalDeliveredBoxes; } }
 
@@ -248,14 +252,14 @@ public class MiniGame1Manager : MonoBehaviour
 
         List<PlayerData> participants = new List<PlayerData>(gameManager.Players);
         float center = (participants.Count - 1) * 0.5f;
-        float spacing = Mathf.Min(laneSpacing, 2.55f / Mathf.Max(1, participants.Count - 1));
-        float stagger = Mathf.Min(startStagger, 5.85f / Mathf.Max(1, participants.Count - 1));
 
         for (int i = 0; i < participants.Count; i++)
         {
             PlayerData player = participants[i];
-            Vector3 spawnPosition = startPoint.position + new Vector3(
-                -trackDirection * i * stagger, (i - center) * spacing, 0f);
+            Vector3 spawnPosition = new Vector3(
+                startPoint.position.x,
+                startPoint.position.y + (i - center) * laneSpacing,
+                startPoint.position.z);
             GnomeRunner runner = Instantiate(gnomePrefab, spawnPosition, Quaternion.identity, runnersContainer);
             runner.transform.localScale = Vector3.one * runnerVisualScale;
             if (!runner.TryGetComponent(out SortingGroup group))
@@ -296,7 +300,7 @@ public class MiniGame1Manager : MonoBehaviour
             !waitingForAnswers.Remove(playerId))
             return;
 
-        bool isCorrect = answerIndex == currentQuestion.correctAnswerIndex;
+        bool isCorrect = answerIndex == displayedCorrectAnswerIndex;
         runner.ResumeAfterAnswer(isCorrect, stepDistance);
         RefreshQuestionProgress();
     }
@@ -346,7 +350,67 @@ public class MiniGame1Manager : MonoBehaviour
         if (questions.Count == 0)
             questions.AddRange(QuizData.CreateDefaultQuestions());
 
+        LoadUsedQuestionHistory();
+        bool hasUnusedQuestion = false;
+        foreach (QuizQuestion question in questions)
+        {
+            if (!UsedQuestionIds.Contains(GetQuestionId(question)))
+            {
+                hasUnusedQuestion = true;
+                break;
+            }
+        }
+
+        if (!hasUnusedQuestion)
+            UsedQuestionIds.Clear();
+
         ShuffleQuestions();
+        questionCursor = 0;
+        SaveUsedQuestionHistory();
+    }
+
+    private void LoadUsedQuestionHistory()
+    {
+        UsedQuestionIds.Clear();
+        string savedHistory = PlayerPrefs.GetString(UsedQuestionsPreferenceKey, string.Empty);
+        if (string.IsNullOrEmpty(savedHistory))
+            return;
+
+        string[] questionIds = savedHistory.Split('|');
+        foreach (string questionId in questionIds)
+            if (!string.IsNullOrEmpty(questionId))
+                UsedQuestionIds.Add(questionId);
+    }
+
+    private void SaveUsedQuestionHistory()
+    {
+        PlayerPrefs.SetString(UsedQuestionsPreferenceKey, string.Join("|", UsedQuestionIds));
+        PlayerPrefs.Save();
+    }
+
+    private static string GetQuestionId(QuizQuestion question)
+    {
+        return string.IsNullOrEmpty(question.id) ? question.question : question.id;
+    }
+
+    private QuizQuestion DrawQuestion()
+    {
+        while (questionCursor < questions.Count)
+        {
+            QuizQuestion question = questions[questionCursor++];
+            string questionId = GetQuestionId(question);
+            if (!UsedQuestionIds.Add(questionId))
+                continue;
+
+            SaveUsedQuestionHistory();
+            return question;
+        }
+
+        UsedQuestionIds.Clear();
+        questionCursor = 0;
+        ShuffleQuestions();
+        SaveUsedQuestionHistory();
+        return DrawQuestion();
     }
 
     private void ShuffleQuestions()
@@ -371,8 +435,7 @@ public class MiniGame1Manager : MonoBehaviour
 
             if (waitingForAnswers.Count > 0)
             {
-                currentQuestion = questions[questionCursor % questions.Count];
-                questionCursor++;
+                currentQuestion = DrawQuestion();
                 questionDeadline = Time.unscaledTime + answerTimeSeconds;
                 questionOpen = true;
                 if (answerTimeFill != null)
@@ -411,11 +474,25 @@ public class MiniGame1Manager : MonoBehaviour
         if (questionText != null)
             questionText.text = question.question;
 
+        answerOrder.Clear();
+        answerOrder.Add(0);
+        answerOrder.Add(1);
+        answerOrder.Add(2);
+        answerOrder.Add(3);
+        for (int i = answerOrder.Count - 1; i > 0; i--)
+        {
+            int j = Random.Range(0, i + 1);
+            int temp = answerOrder[i];
+            answerOrder[i] = answerOrder[j];
+            answerOrder[j] = temp;
+        }
+
+        displayedCorrectAnswerIndex = answerOrder.IndexOf(question.correctAnswerIndex);
         string[] labels = { "А", "Б", "В", "Г" };
         for (int i = 0; i < 4; i++)
         {
             if (answerOptionTexts != null && i < answerOptionTexts.Length && answerOptionTexts[i] != null)
-                answerOptionTexts[i].text = labels[i] + ". " + question.answers[i];
+                answerOptionTexts[i].text = labels[i] + ". " + question.answers[answerOrder[i]];
         }
 
         RefreshQuestionProgress();
