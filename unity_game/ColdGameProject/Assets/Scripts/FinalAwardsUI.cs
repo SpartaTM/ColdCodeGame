@@ -52,6 +52,7 @@ public class FinalAwardsUI : MonoBehaviour
         gameManager.OnScoresChanged += Refresh;
         lobbyButton.onClick.AddListener(GoToLobby);
         Refresh();
+        RoundAudio.PlayFanfare();
         rankingScroll.verticalNormalizedPosition = 1f;
         if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(lobbyButton.gameObject);
         if (goldenHat.enabled) StartCoroutine(RevealHat());

@@ -119,6 +119,7 @@ public class RoundLeaderboardUI : MonoBehaviour
         if (transitioning) return;
         if (!isShown)
         {
+            RoundAudio.PlayFanfare();
             continueDeadline = Time.unscaledTime + AutoContinueSeconds;
             displayedSeconds = -1;
             if (statusPanel != null)
